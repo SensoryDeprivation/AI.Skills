@@ -102,8 +102,9 @@
   <button id="export">Export runbook</button>
   <button id="finish" class="primary">Finish</button>
 </div></footer>
-<dialog id="dlg"><h3>Runbook saved</h3><ul id="dlgPaths"></ul>
-  <div class="actions"><button id="dlgOk" class="primary">OK</button></div>
+<dialog id="dlg"><h3>Runbook saved</h3><p>The runbook has already been saved to:</p><ul id="dlgPaths"></ul>
+  <p>Nothing else to do. To keep a copy somewhere else as well, use <b>Save a copy elsewhere…</b>.</p>
+  <div class="actions"><button id="dlgOk" class="primary">OK</button><button id="dlgSaveAs">Save a copy elsewhere…</button></div>
 </dialog>
 <script>
 const token = new URLSearchParams(location.search).get('t') || '';
@@ -352,7 +353,7 @@ document.addEventListener('focusout', e => {
 });
 
 // The server has already written both files; the dialog only says where.
-let runbook = { path: '', libraryPath: '' };
+let runbook = { markdown: '', path: '', libraryPath: '' };
 function showSaved() {
   $('dlgPaths').innerHTML = [runbook.path, runbook.libraryPath].map(p => `<li><code>${esc(p)}</code></li>`).join('');
   $('dlg').showModal();
@@ -372,6 +373,12 @@ $('finish').onclick = () => {
   });
 };
 $('dlgOk').onclick = () => $('dlg').close();
+$('dlgSaveAs').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([runbook.markdown], { type: 'text/markdown' }));
+  a.download = 'runbook.md';
+  a.click();
+};
 
 (async () => {
   await refresh();
