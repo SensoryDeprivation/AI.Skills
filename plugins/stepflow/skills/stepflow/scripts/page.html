@@ -74,7 +74,8 @@
   footer div { max-width: 860px; margin: 0 auto; padding: 10px 16px; display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
   footer .status { flex: 1; color: var(--muted); font-size: 13px; }
   dialog { max-width: 760px; width: calc(100% - 32px); background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 10px; }
-  dialog pre { max-height: 60vh; overflow: auto; background: var(--code); padding: 12px; border-radius: 8px; white-space: pre-wrap; }
+  dialog ul { padding-left: 20px; }
+  dialog code { overflow-wrap: anywhere; }
   .banner { padding: 10px 14px; border-radius: 8px; background: var(--code); margin-bottom: 16px; }
   :root { --side-w: min(520px, 46vw); --foot-h: 53px; }
   aside { position: fixed; top: 0; right: 0; bottom: 0; width: var(--side-w); background: var(--card); border-left: 1px solid var(--border); display: flex; flex-direction: column; z-index: 5; }
@@ -101,8 +102,8 @@
   <button id="export">Export runbook</button>
   <button id="finish" class="primary">Finish</button>
 </div></footer>
-<dialog id="dlg"><h3 id="dlgTitle">Runbook</h3><pre id="dlgBody"></pre>
-  <div class="actions"><button id="dlgDownload">Download</button><button id="dlgCopy">Copy</button><button id="dlgClose">Close</button></div>
+<dialog id="dlg"><h3>Runbook saved</h3><ul id="dlgPaths"></ul>
+  <div class="actions"><button id="dlgOk" class="primary">OK</button></div>
 </dialog>
 <script>
 const token = new URLSearchParams(location.search).get('t') || '';
@@ -350,10 +351,10 @@ document.addEventListener('focusout', e => {
   }
 });
 
-let runbook = { markdown: '', path: '' };
-function showRunbook(title) {
-  $('dlgTitle').textContent = title;
-  $('dlgBody').textContent = runbook.markdown;
+// The server has already written both files; the dialog only says where.
+let runbook = { path: '', libraryPath: '' };
+function showSaved() {
+  $('dlgPaths').innerHTML = [runbook.path, runbook.libraryPath].map(p => `<li><code>${esc(p)}</code></li>`).join('');
   $('dlg').showModal();
 }
 async function exportTo(path) {
@@ -361,24 +362,16 @@ async function exportTo(path) {
   render();
   try { runbook = await api('POST', path); } finally { state.exporting = false; }
 }
-const savedTitle = () => `Runbook — saved to ${runbook.path} and ${runbook.libraryPath}`;
-$('export').onclick = () => guarded(async () => { await exportTo('/api/export'); showRunbook(savedTitle()); });
+$('export').onclick = () => guarded(async () => { await exportTo('/api/export'); showSaved(); });
 $('finish').onclick = () => {
   if (!confirm('Finish this stepflow? Claude writes up what was learned, the runbook is saved and the local server stops.')) return;
   guarded(async () => {
     await exportTo('/api/finish');
     state.finished = runbook.path;
-    showRunbook(savedTitle());
+    showSaved();
   });
 };
-$('dlgClose').onclick = () => $('dlg').close();
-$('dlgCopy').onclick = () => navigator.clipboard.writeText(runbook.markdown);
-$('dlgDownload').onclick = () => {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([runbook.markdown], { type: 'text/markdown' }));
-  a.download = 'runbook.md';
-  a.click();
-};
+$('dlgOk').onclick = () => $('dlg').close();
 
 (async () => {
   await refresh();

@@ -67,7 +67,7 @@ The page opens by itself. Work through the steps top to bottom; only the current
 - **Done** or **Skip** moves you to the next step and closes that step's spin-off.
 - **Blocked** opens the spin-off. Describe what went wrong and press Enter to send; Shift+Enter adds a new line.
 - **Summarize fix** turns the spin-off conversation into a short lesson for that step. You can also type the lesson yourself.
-- **Export** saves the runbook; **Finish** saves it and stops the server. Both ask Claude for a "What we learned" section first (skipped when every step was simply done).
+- **Export** saves the runbook; **Finish** saves it and stops the server. Nothing to download: a notice shows where both copies were written. Both ask Claude for a "What we learned" section first (skipped when every step was simply done).
 
 ## Where things are kept
 
