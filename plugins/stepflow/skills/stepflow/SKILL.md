@@ -8,7 +8,7 @@ Scripts live in this skill's `scripts/` directory (`server.mjs`, `flow.mjs`, `cl
 
 ## Pick the mode from the argument
 
-1. **`/stepflow <slug or folder>` naming an existing flow** (a folder under `~/.stepflow/` exists): just restart its server (see *Start the server*). Don't read or summarize the flow.
+1. **`/stepflow <slug or folder>` naming an existing flow** (a folder under `~/.stepflow/` exists): just restart its server as a background task (see *Start the server*). Don't read or summarize the flow; you'll get it when the user presses Finish.
 2. **`/stepflow <path to runbook.md>`**: read the runbook and write a new flow for the same goal with the lessons **folded into the steps**: fix the commands that needed fixing, add the prerequisite steps that were discovered, reword UI steps to match what the user actually saw, drop steps that were skipped as unnecessary. Lessons must not survive as side notes — the new steps should simply work. Then create the flow (below).
 3. **`/stepflow` or `/stepflow <task>`**: use the multi-step instructions already in this conversation, or work out the steps for `<task>`. First look in the runbook library, `~/.claude/stepflow/runbooks/` (`$CLAUDE_CONFIG_DIR/stepflow/runbooks/` if that is set; one `<flow folder name>.md` per flow): if a runbook there covers the same procedure, treat it as mode 2 and fold its lessons in. Then create the flow.
 
@@ -42,16 +42,31 @@ Write `~/.stepflow/<yyyy-mm-dd>-<short-slug>/flow.json` (on Windows `~` is `$env
 
 ## Start the server
 
-Start it detached so it outlives this turn; it opens the page in the browser itself.
+Run it as a **background task** of your shell tool (Bash or PowerShell with `run_in_background: true`), not detached: it opens the page in the browser itself, and it exits when the user presses **Finish**, which wakes this session with the user's answers.
 
-- Windows (PowerShell): `Start-Process node -ArgumentList '"<skill dir>\scripts\server.mjs"', '"<flow folder>\flow.json"' -WindowStyle Hidden`
-- macOS/Linux: `nohup node "<skill dir>/scripts/server.mjs" "<flow folder>/flow.json" >/dev/null 2>&1 &`
+```
+node "<skill dir>/scripts/server.mjs" "<flow folder>/flow.json"
+```
 
-Then tell the user, in one or two lines: the page opened, the flow folder name (so they can `/stepflow <name>` later to reopen it), and that **Export**/**Finish** on the page has Claude write up what worked, what didn't and what was confusing, saved as `runbook.md` in that folder and in the runbook library for next time. The URL contains a secret token and is saved with the port in `flow.json`, so reopening reuses it; don't print it unless the browser didn't open.
+If the flow's server is already running (e.g. started from another session), this command waits for it to stop and then reports the same way, so the session that ran it last still gets woken.
+
+Then tell the user, in one or two lines: the page opened, the flow folder name (so they can `/stepflow <name>` later to reopen it), and that **Finish** hands their answers straight back to this session (no need to tell you), and saves a write-up of what worked, what didn't and what was confusing as `runbook.md` in that folder and in the runbook library. The URL contains a secret token and is saved with the port in `flow.json`, so reopening reuses it; don't print it unless the browser didn't open. The server stops if this Claude Code session ends; `/stepflow <name>` restarts it with all progress kept.
+
+## When Finish wakes you
+
+The background task ends with output starting `STEPFLOW FINISHED:`, followed by the runbook: every step's status and lesson (the user's answers and notes), any steps revised during the run, and a "What we learned" summary. Treat it as the user's reply: read the answers, act on them, and carry on with the work the flow was waiting for, as you would after the user typed them. Don't ask the user to repeat what is in the runbook. If the output says the server stopped without Finish, just say so in one line.
+
+## Dynamic steps
+
+When the user leaves a step (Done or Skip) after something deviated — they wrote a lesson, used the spin-off, or skipped it — the server asks Claude (a separate `claude -p` turn, no tools) whether the steps still ahead must change. Only pending steps the user hasn't touched can be rewritten, added or dropped. The open page updates within a couple of seconds without a reload: a banner says what changed and why, and changed steps carry a **revised** badge. Revisions are listed in the runbook. A flow can opt out with `"dynamic": false` in `flow.json`. So write steps that depend on an earlier result (a version, a path, a choice) plainly; the replan can then fix them when the earlier step turns out differently.
+
+## Cost
+
+Every Claude turn the page runs (spin-off replies, Summarize fix, replans, the learning summary) records `total_cost_usd` from `claude -p`. The page shows the cost under each spin-off reply, per step, and for the whole flow, and the runbook ends with the total. On a subscription plan this is an API-equivalent estimate, not a charge.
 
 ## How the spin-off behaves (so you can explain it)
 
 - Runs `claude -p --permission-mode dontAsk` in the flow's `cwd`: the user's allow rules apply. Anything else it tries, file edits included, is blocked at once (no prompt, no PermissionRequest hooks) and shown under its reply with an **Allow & retry** button. For shell tools that allows that exact command for that step only; for tools without a command (e.g. Edit, Write, WebFetch, MCP tools) it allows the whole tool for that step, and the page labels those "whole tool".
 - While it works, the panel shows the elapsed time and the tool it is running.
 - **Summarize fix** turns the spin-off conversation into the step's lesson; the lesson field can also be edited by hand.
-- State (statuses, threads, lessons) is in `flow.json`; nothing is lost by closing the tab or rebooting.
+- State (statuses, threads, lessons, costs, revisions) is in `flow.json`; nothing is lost by closing the tab or rebooting.

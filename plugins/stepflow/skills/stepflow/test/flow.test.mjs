@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { normalize, loadFlow, createStore, contextPrompt, statusLine, renderRunbook, learningInput, hasLearnings } from '../scripts/flow.mjs';
+import {
+  normalize, loadFlow, createStore, contextPrompt, statusLine, renderRunbook, learningInput, hasLearnings,
+  replaceable, deviated, parseReplan, applyReplan, totalCost,
+} from '../scripts/flow.mjs';
 
 const sample = () => ({
   title: 'Install X',
@@ -152,4 +155,54 @@ test('learningInput includes statuses, lessons, threads and denials; hasLearning
   assert.match(input, /User: where is the config\?/);
   assert.match(input, /Claude: Look in AppData \(blocked: Bash\(dir\)\)/);
   assert.match(renderRunbook(flow, '### What worked\n- Step 1'), /## What we learned\n\n### What worked\n- Step 1\n$/);
+});
+
+const started = () => {
+  const flow = sample();
+  normalize(flow);
+  flow.steps[0].status = 'done';
+  return flow;
+};
+
+test('only untouched pending steps after the trigger can be rewritten', () => {
+  const flow = started();
+  flow.steps[1].messages.push({ role: 'user', text: 'hm' });
+  assert.deepEqual(replaceable(flow, 's1').map(s => s.id), ['s3']);
+  assert.equal(deviated(flow.steps[0]), false);
+  flow.steps[0].lesson = 'x';
+  assert.equal(deviated(flow.steps[0]), true);
+});
+
+test('parseReplan accepts a change list and rejects anything else', () => {
+  assert.equal(parseReplan('{"changed": false}'), null);
+  assert.equal(parseReplan('no json here'), null);
+  assert.equal(parseReplan('{"changed": true, "steps": [{"body": "no title"}]}'), null);
+  const plan = parseReplan('Sure:\n{"changed": true, "note": "n", "steps": [{"title": "A"}]}');
+  assert.deepEqual(plan, { note: 'n', steps: [{ title: 'A' }] });
+});
+
+test('applyReplan keeps, edits, adds and drops open steps', () => {
+  const flow = started();
+  const open = replaceable(flow, 's1');
+  const unchanged = flow.steps[2];
+  applyReplan(flow, 's1', open, { note: 'Config not needed', steps: [
+    { id: 's3', title: 'Verify', body: 'Run x --version' },
+    { title: 'Restart', body: 'restart x' },
+  ] });
+  assert.deepEqual(flow.steps.map(s => s.title), ['Install module', 'Verify', 'Restart']);
+  assert.equal(flow.steps[1], unchanged); // same content: same object, not marked revised
+  assert.equal(flow.steps[1].revised, undefined);
+  assert.equal(flow.steps[2].revised, 'Config not needed');
+  assert.equal(flow.steps[2].status, 'pending');
+  assert.ok(/^s\d+$/.test(flow.steps[2].id) && !['s1', 's3'].includes(flow.steps[2].id));
+  assert.deepEqual(flow.revisions[0].dropped, ['Configure']);
+  assert.match(renderRunbook(flow), /## Steps revised during the run\n\n- After step 1: Config not needed \(dropped: Configure\)/);
+});
+
+test('total cost adds steps and extra turns', () => {
+  const flow = started();
+  flow.steps[0].cost = 0.5;
+  flow.extraCost = 0.25;
+  assert.equal(totalCost(flow), 0.75);
+  assert.match(renderRunbook(flow), /Claude cost \(API-equivalent estimate\): \$0\.75/);
 });

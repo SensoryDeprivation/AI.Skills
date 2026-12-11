@@ -6,7 +6,10 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createStore, contextPrompt, statusLine, renderRunbook, learningInput, hasLearnings, LEARN_PROMPT, STATUSES } from './flow.mjs';
+import {
+  createStore, contextPrompt, statusLine, renderRunbook, learningInput, hasLearnings, LEARN_PROMPT, STATUSES,
+  REPLAN_PROMPT, replanInput, parseReplan, applyReplan, replaceable, deviated,
+} from './flow.mjs';
 import { runClaude } from './claude.mjs';
 
 const PAGE = fileURLToPath(new URL('./page.html', import.meta.url));
@@ -59,7 +62,7 @@ function listen(server, port) {
   });
 }
 
-export async function startServer(flowPath, { open = true, exitOnFinish = true } = {}) {
+export async function startServer(flowPath, { open = true, exitOnFinish = true, onFinish = () => {} } = {}) {
   flowPath = resolve(flowPath);
   const dir = dirname(flowPath);
   const store = createStore(flowPath);
@@ -96,7 +99,8 @@ export async function startServer(flowPath, { open = true, exitOnFinish = true }
       });
       await store.update(() => {
         if (isFirst && result.error) step.sessionId = undefined; // let the next message start a fresh session
-        if (record) step.messages.push({ role: 'assistant', text: result.text, denials: result.denials, error: result.error, at: new Date().toISOString() });
+        step.cost = (step.cost ?? 0) + result.cost;
+        if (record) step.messages.push({ role: 'assistant', text: result.text, denials: result.denials, error: result.error, cost: result.cost, at: new Date().toISOString() });
       });
       return result;
     } finally {
@@ -111,7 +115,46 @@ export async function startServer(flowPath, { open = true, exitOnFinish = true }
     const contextFile = join(dir, 'context-learn.md');
     writeFileSync(contextFile, LEARN_PROMPT);
     const result = await runClaude({ message: learningInput(flow), cwd: dir, sessionId: randomUUID(), isFirst: true, contextFile, timeoutMs: 300000 });
+    await addExtraCost(result.cost);
     return result.error || !result.text.trim() ? `_Could not summarize the learnings: ${result.error || 'empty reply'}_` : result.text;
+  }
+
+  // Cost of turns that belong to no step (learning summary, replans).
+  const addExtraCost = cost => (cost ? store.update(() => { flow.extraCost = (flow.extraCost ?? 0) + cost; }) : undefined);
+
+  // Dynamic steps: one replan at a time; a trigger that arrives meanwhile runs after it (latest wins).
+  let replanning = false, queuedTrigger = null, replanDone = Promise.resolve();
+  function scheduleReplan(stepId) {
+    if (flow.dynamic === false) return;
+    queuedTrigger = stepId;
+    if (replanning) return;
+    replanning = true;
+    replanDone = (async () => {
+      try {
+        while (queuedTrigger) {
+          const id = queuedTrigger;
+          queuedTrigger = null;
+          await replan(id).catch(() => {});
+        }
+      } finally {
+        replanning = false;
+      }
+    })();
+  }
+
+  async function replan(triggerId) {
+    const open = replaceable(flow, triggerId);
+    if (!open.length) return;
+    const contextFile = join(dir, 'context-replan.md');
+    writeFileSync(contextFile, REPLAN_PROMPT);
+    const result = await runClaude({ message: replanInput(flow, triggerId, open), cwd: dir, sessionId: randomUUID(), isFirst: true, contextFile, timeoutMs: 300000 });
+    await addExtraCost(result.cost);
+    const plan = !result.error && parseReplan(result.text);
+    if (!plan) return;
+    // The user may have started on one of those steps while Claude was thinking: then this plan is stale.
+    const now = new Set(replaceable(flow, triggerId).map(s => s.id));
+    if (open.some(s => !now.has(s.id))) return void (queuedTrigger ??= triggerId);
+    await store.update(() => applyReplan(flow, triggerId, open, plan));
   }
 
   let exporting = false;
@@ -133,7 +176,7 @@ export async function startServer(flowPath, { open = true, exitOnFinish = true }
 
   const publicFlow = () => {
     const { token, ...rest } = flow;
-    return { ...rest, busy: [...busy], progress };
+    return { ...rest, busy: [...busy], progress, version: store.version, replanning };
   };
 
   async function route(req, res) {
@@ -151,7 +194,12 @@ export async function startServer(flowPath, { open = true, exitOnFinish = true }
     if (url.pathname === '/api/export') return exportRunbook();
     if (url.pathname === '/api/finish') {
       const result = await exportRunbook();
-      res.on('finish', () => { server.close(); if (exitOnFinish) process.exit(0); });
+      await store.update(() => { flow.finishedAt = new Date().toISOString(); });
+      res.on('finish', async () => {
+        server.close();
+        await onFinish(result);
+        if (exitOnFinish) process.exit(0);
+      });
       return result;
     }
 
@@ -162,10 +210,12 @@ export async function startServer(flowPath, { open = true, exitOnFinish = true }
       case 'status':
         if (!STATUSES.includes(body.status)) throw new HttpError(400, 'Invalid status');
         await store.update(() => { step.status = body.status; });
+        if (['done', 'skipped'].includes(step.status) && deviated(step)) scheduleReplan(step.id);
         return publicFlow();
       case 'lesson':
         if (typeof body.lesson !== 'string') throw new HttpError(400, 'lesson must be a string');
         await store.update(() => { step.lesson = body.lesson; });
+        if (['done', 'skipped'].includes(step.status) && step.lesson) scheduleReplan(step.id);
         return publicFlow();
       case 'chat':
         if (typeof body.message !== 'string' || !body.message.trim()) throw new HttpError(400, 'Empty message');
@@ -210,15 +260,29 @@ export async function startServer(flowPath, { open = true, exitOnFinish = true }
     const url = `http://127.0.0.1:${flow.port}/?t=${flow.token}`;
     if (await isRunningFor(flow)) {
       if (open) openBrowser(url);
-      return { url, reused: true, close() {} };
+      return { url, reused: true, flow, close() {} };
     }
     port = await listen(server, 0);
   }
-  if (flow.port !== port) await store.update(() => { flow.port = port; });
+  // A restarted flow is open again; finishedAt marks only the run that pressed Finish.
+  if (flow.port !== port || flow.finishedAt) await store.update(() => { flow.port = port; delete flow.finishedAt; });
 
   const url = `http://127.0.0.1:${port}/?t=${flow.token}`;
   if (open) openBrowser(url);
-  return { url, close: () => server.close() };
+  return { url, close: () => server.close(), replanDone: () => replanDone };
+}
+
+// What the starting Claude Code session gets when Finish is pressed: it runs the server as a
+// background task, and the task's exit hands it this output.
+export const finishReport = (flowPath, runbookPath, markdown) =>
+  `STEPFLOW FINISHED: ${flowPath}\nRunbook: ${runbookPath}\nThe user finished this stepflow. Read their answers below (statuses and lessons) and carry on with the work that was waiting on them.\n\n${markdown}`;
+
+// A second start on a running flow just waits for that server to stop, then reports the same way.
+async function waitForOther(flowPath, flow) {
+  while (await isRunningFor(flow)) await new Promise(r => setTimeout(r, 2000));
+  const now = JSON.parse(readFileSync(flowPath, 'utf8'));
+  const runbookPath = join(dirname(flowPath), 'runbook.md');
+  return now.finishedAt ? finishReport(flowPath, runbookPath, readFileSync(runbookPath, 'utf8')) : `Stepflow server stopped without Finish: ${flowPath}`;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -227,6 +291,15 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.error('usage: node server.mjs <flow.json> [--no-open]');
     process.exit(2);
   }
-  const { url, reused } = await startServer(flowPath, { open: !flags.includes('--no-open') });
-  console.log(`Stepflow ${reused ? 'already running' : 'running'}: ${url}`);
+  const path = resolve(flowPath);
+  const write = text => new Promise(r => process.stdout.write(`${text}\n`, r));
+  const { url, reused, flow } = await startServer(path, {
+    open: !flags.includes('--no-open'),
+    onFinish: r => write(finishReport(path, r.path, r.markdown)),
+  });
+  await write(`Stepflow ${reused ? 'already running' : 'running'}: ${url}`);
+  if (reused) {
+    await write(await waitForOther(path, flow));
+    process.exit(0);
+  }
 }

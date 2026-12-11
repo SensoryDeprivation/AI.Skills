@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
 import { request } from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
 import { startServer } from '../scripts/server.mjs';
 
 const fake = fileURLToPath(new URL('./fake-claude.mjs', import.meta.url));
@@ -23,6 +24,7 @@ beforeEach(async () => {
   process.env.FAKE_MODE = 'ok';
   process.env.CLAUDE_CONFIG_DIR = join(dir, 'claude-config');
   delete process.env.FAKE_DELAY;
+  delete process.env.FAKE_REPLY;
   delete process.env.FAKE_STEP_DELAY;
   server = await startServer(flowPath, { open: false, exitOnFinish: false });
   token = JSON.parse(readFileSync(flowPath, 'utf8')).token;
@@ -183,6 +185,70 @@ test('restart reuses saved port', async () => {
   await new Promise(r => setTimeout(r, 100));
   server = await startServer(flowPath, { open: false, exitOnFinish: false });
   assert.equal(new URL(server.url).port, port);
+});
+
+test('spin-off replies record their cost per message and per step', async () => {
+  await call('POST', '/api/steps/s1/chat', { message: 'a' });
+  await call('POST', '/api/steps/s1/chat', { message: 'b' });
+  const step = (await call('GET', '/api/flow')).body.steps[0];
+  assert.equal(step.messages[1].cost, 0.0125);
+  assert.equal(step.cost, 0.025);
+});
+
+test('leaving a step as written does not replan', async () => {
+  await call('POST', '/api/steps/s1/status', { status: 'done' });
+  await server.replanDone();
+  assert.equal(calls(), 0);
+});
+
+test('leaving a step with a lesson rewrites the untouched steps ahead', async () => {
+  process.env.FAKE_REPLY = JSON.stringify({ changed: true, note: 'Port is 8080, not 80', steps: [
+    { id: 's2', title: 'Two', body: 'do two on 8080' }, { title: 'Three', body: 'check it' },
+  ] });
+  await call('POST', '/api/steps/s1/lesson', { lesson: 'server listens on 8080' });
+  const before = (await call('GET', '/api/flow')).body.version;
+  await call('POST', '/api/steps/s1/status', { status: 'done' });
+  await server.replanDone();
+  const flow = (await call('GET', '/api/flow')).body;
+  assert.deepEqual(flow.steps.map(s => [s.id, s.body]), [['s1', 'do one'], ['s2', 'do two on 8080'], ['s3', 'check it']]);
+  assert.equal(flow.steps[1].revised, 'Port is 8080, not 80');
+  assert.equal(flow.revisions[0].afterStep, 1);
+  assert.equal(flow.extraCost, 0.0125);
+  assert.ok(flow.version > before);
+  assert.match(JSON.parse(readFileSync(log, 'utf8').trim()).input, /TRIGGER: step 1/);
+});
+
+test('an unusable replan reply changes nothing', async () => {
+  await call('POST', '/api/steps/s1/lesson', { lesson: 'x' });
+  await call('POST', '/api/steps/s1/status', { status: 'done' });
+  await server.replanDone();
+  assert.equal(calls(), 1);
+  assert.deepEqual((await call('GET', '/api/flow')).body.steps.map(s => s.body), ['do one', 'do two']);
+});
+
+test('finish marks the flow finished and hands the runbook to onFinish', async () => {
+  server.close();
+  let got;
+  server = await startServer(flowPath, { open: false, exitOnFinish: false, onFinish: r => { got = r; } });
+  await call('POST', '/api/finish');
+  await new Promise(r => setTimeout(r, 50));
+  assert.match(got.markdown, /^# T/);
+  assert.ok(JSON.parse(readFileSync(flowPath, 'utf8')).finishedAt);
+});
+
+test('CLI prints the finish report on exit, so a background task can wake its session', async () => {
+  server.close();
+  const cli = fileURLToPath(new URL('../scripts/server.mjs', import.meta.url));
+  const child = spawn(process.execPath, [cli, flowPath, '--no-open']);
+  let out = '';
+  child.stdout.on('data', d => (out += d));
+  while (!out.includes('running:')) await new Promise(r => setTimeout(r, 50));
+  server = { url: out.match(/http:\S+/)[0], close() {} };
+  await call('POST', '/api/finish');
+  const code = await new Promise(r => child.on('exit', r));
+  assert.equal(code, 0);
+  assert.match(out, /STEPFLOW FINISHED: .*flow\.json\nRunbook: .*runbook\.md\n/);
+  assert.match(out, /## 1\. One — pending/);
 });
 
 test('second server on the same flow reuses the running one', async () => {

@@ -55,7 +55,7 @@ export function runClaude({ message, cwd, sessionId, isFirst, contextFile, allow
 
   return new Promise(resolve => {
     let stdout = '', stderr = '', settled = false, timedOut = false;
-    const done = result => { if (!settled) { settled = true; clearTimeout(timer); resolve({ sessionId, denials: [], text: '', ...result }); } };
+    const done = result => { if (!settled) { settled = true; clearTimeout(timer); resolve({ sessionId, denials: [], text: '', cost: 0, ...result }); } };
     const child = spawn(bin, args, { cwd, windowsHide: true, detached: process.platform !== 'win32' });
     // On timeout kill the whole tree (tool subprocesses too); resolve once the process has exited.
     const timer = setTimeout(() => { timedOut = true; killTree(child); }, timeoutMs);
@@ -86,6 +86,7 @@ export function runClaude({ message, cwd, sessionId, isFirst, contextFile, allow
       }
       done({
         text: typeof r.result === 'string' ? r.result : '',
+        cost: typeof r.total_cost_usd === 'number' ? r.total_cost_usd : 0,
         sessionId: r.session_id ?? sessionId,
         denials: (Array.isArray(r.permission_denials) ? r.permission_denials : [])
           .filter(d => d && typeof d.tool_name === 'string')

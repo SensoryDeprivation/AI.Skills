@@ -25,5 +25,6 @@ process.stdin.on('end', async () => {
   // Like stream-json: a tool call event, then the result line.
   process.stdout.write(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'ls -la\nsecond line' } }] } }) + '\n');
   if (process.env.FAKE_STEP_DELAY) await new Promise(r => setTimeout(r, Number(process.env.FAKE_STEP_DELAY)));
-  process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result: `echo: ${input}`, session_id: sid, permission_denials: denials }));
+  const result = process.env.FAKE_REPLY ?? `echo: ${input}`;
+  process.stdout.write(JSON.stringify({ type: 'result', is_error: false, result, session_id: sid, permission_denials: denials, total_cost_usd: 0.0125 }));
 });

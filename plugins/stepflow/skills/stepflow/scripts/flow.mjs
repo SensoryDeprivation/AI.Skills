@@ -49,21 +49,25 @@ export function loadFlow(path) {
   return flow;
 }
 
+// `version` goes up on every save, so the page can tell when to re-render.
 export function createStore(path) {
   const flow = loadFlow(path);
   let queue = Promise.resolve();
-  return {
+  const store = {
     flow,
+    version: 0,
     update(fn) {
       const run = queue.then(async () => {
         const result = await fn(flow);
         save(path, flow);
+        store.version++;
         return result;
       });
       queue = run.catch(() => {});
       return run;
     },
   };
+  return store;
 }
 
 const stepLine = (step, i) =>
@@ -127,6 +131,8 @@ export function renderRunbook(flow, learned) {
     if (s.expected) parts.push(`**Expected:** ${s.expected}`);
     if (s.lesson) parts.push(`> Lesson: ${s.lesson}`);
   });
+  const cost = totalCost(flow);
+  if (cost) parts.push(`_Claude cost (API-equivalent estimate): $${cost.toFixed(2)}_`);
   const attention = flow.steps
     .map((s, i) => ({ s, n: i + 1 }))
     .filter(({ s }) => s.status === 'blocked' || s.lesson);
@@ -134,6 +140,78 @@ export function renderRunbook(flow, learned) {
   parts.push(attention.length
     ? attention.map(({ s, n }) => `- Step ${n} (${s.title}) — ${s.status}${s.lesson ? `: ${s.lesson}` : ''}`).join('\n')
     : '- Nothing; every step worked as written.');
+  if (flow.revisions?.length) {
+    parts.push('## Steps revised during the run', flow.revisions.map(r =>
+      `- After step ${r.afterStep}: ${r.note || 'revised'}${r.dropped?.length ? ` (dropped: ${r.dropped.join('; ')})` : ''}`).join('\n'));
+  }
   if (learned) parts.push('## What we learned', learned.trim());
   return parts.join('\n\n') + '\n';
 }
+
+// --- Dynamic steps: after the user leaves a step with a note, Claude may rewrite the steps still ahead. ---
+
+// Only pending steps after the trigger that the user hasn't touched may be rewritten.
+export const replaceable = (flow, triggerId) => {
+  const i = flow.steps.findIndex(s => s.id === triggerId);
+  return flow.steps.slice(i + 1).filter(s => s.status === 'pending' && !s.lesson && !s.messages.length);
+};
+
+// Worth asking Claude only when the step didn't go exactly as written.
+export const deviated = step => step.status === 'skipped' || !!step.lesson || step.messages.length > 0;
+
+export const REPLAN_PROMPT = [
+  'You are given a multi-step procedure the user is working through, with each step\'s status, the user\'s notes (lessons) and troubleshooting chats.',
+  'The user just finished one step (the TRIGGER). Decide whether what happened there changes the OPEN steps listed at the end: a step that is now unnecessary, a command or expectation that must change, or a step that must be added.',
+  'Change nothing unless the record clearly requires it. Do not run tools.',
+  'Reply with only JSON, no code fence. If nothing needs to change: {"changed": false}',
+  'Otherwise: {"changed": true, "note": "<one sentence: what changed and why>", "steps": [{"id": "<id of an OPEN step you keep or edit; omit for a new step>", "title": "...", "body": "<markdown>", "expected": "<markdown>"}]}',
+  '"steps" is the complete new list that replaces the OPEN steps, in order. An OPEN step you leave out is dropped.',
+].join('\n\n');
+
+export function replanInput(flow, triggerId, open) {
+  const n = flow.steps.findIndex(s => s.id === triggerId) + 1;
+  return [
+    learningInput(flow),
+    `TRIGGER: step ${n} (${flow.steps[n - 1].title}).`,
+    'OPEN steps (JSON):',
+    JSON.stringify(open.map(({ id, title, body, expected }) => ({ id, title, body, expected })), null, 2),
+  ].join('\n\n');
+}
+
+// Returns null for "no change" or an unusable reply.
+export function parseReplan(text) {
+  const m = String(text ?? '').match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  let plan;
+  try { plan = JSON.parse(m[0]); } catch { return null; }
+  if (!plan?.changed || !Array.isArray(plan.steps)) return null;
+  const steps = plan.steps.filter(s => s && typeof s.title === 'string' && s.title.trim());
+  if (steps.length !== plan.steps.length) return null;
+  return { note: typeof plan.note === 'string' ? plan.note : '', steps };
+}
+
+// Swaps the open steps for the plan's. `open` must be what Claude was shown; the caller checks it is still current.
+export function applyReplan(flow, triggerId, open, plan) {
+  const openIds = new Set(open.map(s => s.id));
+  const byId = new Map(open.map(s => [s.id, s]));
+  const at = flow.steps.findIndex(s => openIds.has(s.id));
+  const kept = new Set();
+  const fresh = plan.steps.map(p => {
+    const old = typeof p.id === 'string' && !kept.has(p.id) ? byId.get(p.id) : undefined;
+    const step = { title: p.title, body: p.body ?? '', expected: p.expected ?? '' };
+    if (old) {
+      kept.add(old.id);
+      Object.assign(step, { id: old.id });
+      if (old.title === step.title && (old.body ?? '') === step.body && (old.expected ?? '') === step.expected) return old;
+    }
+    return { ...step, revised: plan.note || 'Revised' };
+  });
+  const rest = flow.steps.filter(s => !openIds.has(s.id));
+  rest.splice(at, 0, ...fresh);
+  flow.steps = rest;
+  normalize(flow);
+  const n = flow.steps.findIndex(s => s.id === triggerId) + 1;
+  (flow.revisions ??= []).push({ afterStep: n, note: plan.note, dropped: open.filter(s => !kept.has(s.id)).map(s => s.title), at: new Date().toISOString() });
+}
+
+export const totalCost = flow => flow.steps.reduce((sum, s) => sum + (s.cost ?? 0), flow.extraCost ?? 0);

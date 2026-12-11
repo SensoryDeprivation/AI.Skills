@@ -65,6 +65,8 @@
   .denial { display: flex; gap: 8px; align-items: center; margin-top: 6px; font-size: 13px; }
   .denial code { flex: 1; overflow-wrap: anywhere; }
   .working { color: var(--muted); font-style: italic; margin: 6px 0; }
+  .msg .cost { margin: 4px 0 0; font-size: 12px; color: var(--muted); text-align: right; }
+  .revised { color: var(--accent); font-weight: 600; }
   textarea { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; resize: vertical; }
   textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
   .hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
@@ -108,7 +110,9 @@
 </dialog>
 <script>
 const token = new URLSearchParams(location.search).get('t') || '';
-const state = { flow: null, expanded: null, panel: null, drafts: {}, working: new Set(), started: {}, exporting: false, finished: false, error: '' };
+const state = { flow: null, expanded: null, panel: null, drafts: {}, lessonDrafts: {}, working: new Set(), started: {}, exporting: false, finished: false, error: '' };
+const usd = n => (n >= 0.995 ? `$${n.toFixed(2)}` : `${(n * 100).toFixed(n < 0.1 ? 1 : 0)}¢`);
+const totalCost = f => f.steps.reduce((sum, s) => sum + (s.cost || 0), f.extraCost || 0);
 const $ = id => document.getElementById(id);
 
 async function api(method, path, body) {
@@ -163,15 +167,20 @@ function render() {
   if (!f) { app.innerHTML = `<p class="banner">${esc(state.error || 'Loading…')}</p>`; return; }
   const focused = document.activeElement?.dataset?.focusKey;
   const counts = f.steps.reduce((c, s) => (c[s.status] = (c[s.status] || 0) + 1, c), {});
+  const cost = totalCost(f);
+  const lastRevision = f.revisions?.at(-1);
   app.innerHTML = `
-    ${state.finished ? `<p class="banner">Finished. Runbook saved to <code>${esc(state.finished)}</code>. The server has stopped; you can close this tab.</p>` : ''}
+    ${state.finished ? `<p class="banner">Finished. Runbook saved to <code>${esc(state.finished)}</code>. The Claude Code session that started this flow now gets your answers and carries on. The server has stopped; you can close this tab.</p>` : ''}
     ${state.error ? `<p class="banner" style="color:var(--error)">${esc(state.error)}</p>` : ''}
+    ${lastRevision ? `<p class="banner">Steps after step ${lastRevision.afterStep} were revised: ${esc(lastRevision.note || 'see the steps marked “revised”')}${lastRevision.dropped?.length ? ` Dropped: ${esc(lastRevision.dropped.join('; '))}.` : ''}</p>` : ''}
     <h1>${esc(f.title || 'Stepflow')}</h1>
     <p class="goal">${esc(f.goal || '')}</p>
-    <p class="progress">${counts.done || 0} done · ${counts.blocked || 0} blocked · ${counts.skipped || 0} skipped · ${counts.pending || 0} to go</p>
+    <p class="progress">${counts.done || 0} done · ${counts.blocked || 0} blocked · ${counts.skipped || 0} skipped · ${counts.pending || 0} to go${cost ? ` · Claude ${usd(cost)}` : ''}</p>
     ${f.steps.map((s, i) => stepHtml(s, i)).join('')}`;
   renderSide();
-  $('status').textContent = state.exporting ? 'Claude is writing up what was learned…' : state.working.size ? 'Claude is working…' : '';
+  $('status').textContent = state.exporting ? 'Claude is writing up what was learned…'
+    : state.working.size ? 'Claude is working…'
+    : f.replanning ? 'Claude is checking whether the remaining steps need to change…' : '';
   $('export').disabled = $('finish').disabled = state.exporting || !!state.finished;
   if (focused) { const el = document.querySelector(`[data-focus-key="${focused}"]`); if (el) { el.focus(); el.setSelectionRange?.(el.value.length, el.value.length); } }
   document.querySelectorAll('.thread').forEach(t => (t.scrollTop = t.scrollHeight));
@@ -187,7 +196,7 @@ function renderSide() {
   const working = state.working.has(s.id);
   side.innerHTML = `
     <div class="side-head">
-      <div><h2>Spin-off · Step ${n}</h2><p>${esc(s.title)}${s.status === 'pending' ? '' : ' · ' + esc(s.status)}</p></div>
+      <div><h2>Spin-off · Step ${n}</h2><p>${esc(s.title)}${s.status === 'pending' ? '' : ' · ' + esc(s.status)}${s.cost ? ` · ${usd(s.cost)} so far` : ''}</p></div>
       <button data-act="close-panel" aria-label="Close spin-off">✕</button>
     </div>
     <div class="thread">
@@ -235,7 +244,7 @@ function stepHtml(s, i) {
     <button class="head" data-act="toggle" data-id="${esc(s.id)}" aria-expanded="${expanded}">
       <span class="num">${s.status === 'done' ? '✓' : s.status === 'skipped' ? '–' : s.status === 'blocked' ? '!' : i + 1}</span>
       <span class="title">${esc(s.title)}</span>
-      <span class="badge">${[s.status === 'pending' ? '' : esc(s.status), s.messages.length ? 'spin-off' : '', s.lesson ? 'lesson' : ''].filter(Boolean).join(' · ')}</span>
+      <span class="badge">${[s.status === 'pending' ? '' : esc(s.status), s.revised ? '<span class="revised" title="' + esc(s.revised) + '">revised</span>' : '', s.messages.length ? 'spin-off' : '', s.lesson ? 'lesson' : '', s.cost ? usd(s.cost) : ''].filter(Boolean).join(' · ')}</span>
     </button>
     ${expanded ? `<div class="bodywrap">
       <div class="md">${md(s.body)}</div>
@@ -253,7 +262,7 @@ function stepHtml(s, i) {
       <div class="panel">
         <h3>Lesson for next time</h3>
         <div class="row">
-          <textarea rows="2" data-focus-key="lesson-${esc(s.id)}" data-lesson="${esc(s.id)}" placeholder="What was wrong with this step and what fixed it" ${off}>${esc(s.lesson)}</textarea>
+          <textarea rows="2" data-focus-key="lesson-${esc(s.id)}" data-lesson="${esc(s.id)}" placeholder="What was wrong with this step and what fixed it" ${off}>${esc(state.lessonDrafts[s.id] ?? s.lesson)}</textarea>
           ${s.sessionId ? `<button data-act="summarize" data-id="${esc(s.id)}" ${working || state.finished ? 'disabled' : ''}>Summarize fix</button>` : ''}
         </div>
       </div>
@@ -266,6 +275,7 @@ const msgHtml = step => m => m.role === 'user'
   : `<div class="msg assistant">
       ${m.text ? `<div class="md">${md(m.text)}</div>` : ''}
       ${m.error ? `<p class="error">${esc(m.error)}</p>` : ''}
+      ${m.cost ? `<p class="cost">${usd(m.cost)}</p>` : ''}
       ${(m.denials || []).map(d => `<div class="denial"><span>Blocked:</span><code>${esc(d.rule)}</code>${d.rule.includes('(') ? '' : '<span class="badge" title="Allowing this permits every use of the tool on this step">whole tool</span>'}
         ${step.allowed.includes(d.rule) ? '<span class="badge">allowed</span>' : `<button data-act="allow" data-id="${esc(step.id)}" data-rule="${esc(d.rule)}" ${state.working.has(step.id) || state.finished ? 'disabled' : ''}>Allow &amp; retry</button>`}</div>`).join('')}
     </div>`;
@@ -338,7 +348,10 @@ document.addEventListener('click', async e => {
   }
 });
 
-document.addEventListener('input', e => { if (e.target.dataset.input) state.drafts[e.target.dataset.input] = e.target.value; });
+document.addEventListener('input', e => {
+  if (e.target.dataset.input) state.drafts[e.target.dataset.input] = e.target.value;
+  if (e.target.dataset.lesson) state.lessonDrafts[e.target.dataset.lesson] = e.target.value; // survives live re-renders
+});
 document.addEventListener('keydown', e => {
   const id = e.target.dataset?.input;
   if (id && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(id); }
@@ -346,11 +359,28 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('focusout', e => {
   const id = e.target.dataset?.lesson;
-  if (id && e.target.value !== step(id).lesson) {
-    const lesson = e.target.value;
-    guarded(async () => { state.flow = await api('POST', `/api/steps/${id}/lesson`, { lesson }); });
-  }
+  if (!id || !step(id)) return;
+  const lesson = e.target.value;
+  if (lesson === step(id).lesson) { delete state.lessonDrafts[id]; return; }
+  guarded(async () => {
+    state.flow = await api('POST', `/api/steps/${id}/lesson`, { lesson });
+    if (state.lessonDrafts[id] === lesson) delete state.lessonDrafts[id];
+  });
 });
+
+// Live updates: the server changes the flow on its own too (revised steps, spin-off replies).
+async function poll() {
+  if (state.finished || !state.flow) return;
+  try {
+    const f = await api('GET', '/api/flow');
+    if (f.version === state.flow.version && f.replanning === state.flow.replanning) { state.flow.progress = f.progress; return; }
+    state.flow = f;
+    if (state.expanded && !step(state.expanded)) state.expanded = (f.steps.find(open) || {}).id ?? null;
+    if (state.panel && !step(state.panel)) state.panel = null;
+    render();
+  } catch {}
+}
+setInterval(poll, 1500);
 
 // The server has already written both files; the dialog only says where.
 let runbook = { markdown: '', path: '', libraryPath: '' };
@@ -365,7 +395,7 @@ async function exportTo(path) {
 }
 $('export').onclick = () => guarded(async () => { await exportTo('/api/export'); showSaved(); });
 $('finish').onclick = () => {
-  if (!confirm('Finish this stepflow? Claude writes up what was learned, the runbook is saved and the local server stops.')) return;
+  if (!confirm('Finish this stepflow? Claude writes up what was learned, the runbook is saved, the Claude Code session that started the flow gets your answers, and the local server stops.')) return;
   guarded(async () => {
     await exportTo('/api/finish');
     state.finished = runbook.path;

@@ -23,6 +23,9 @@ When Claude gives you a ten-step procedure and step 4 fails, you either scroll b
 | **One step at a time** | The steps open on a local page. Only the current one is expanded, with its commands (one-click Copy) and the result you should see. Mark it **Done**, **Blocked** or **Skip** and the next one opens. |
 | **A Claude spin-off per step** | **Blocked** opens a side panel with a separate Claude conversation that knows the goal and every step. Fix the step there; your main chat and your place in the list stay untouched. |
 | **Lessons that carry over** | **Finish** has Claude write up what worked, what didn't and what was confusing, and saves it as `runbook.md`. The next `/stepflow` for the same procedure finds it and builds the fixes into the steps. |
+| **Finish hands back to Claude** | The Claude Code session that opened the flow gets your answers the moment you press **Finish** and carries on, with no need to tell it you're done. |
+| **Steps that adapt** | When a step goes differently (you add a note, use the spin-off or skip it), Claude rewrites the steps still ahead if they need it. The page updates live and marks them **revised**. |
+| **Cost on every reply** | Each spin-off reply, each step and the whole flow show what Claude cost (an API-equivalent estimate on subscription plans). |
 
 ## Quick start
 
@@ -67,7 +70,7 @@ The page opens by itself. Work through the steps top to bottom; only the current
 - **Done** or **Skip** moves you to the next step and closes that step's spin-off.
 - **Blocked** opens the spin-off. Describe what went wrong and press Enter to send; Shift+Enter adds a new line.
 - **Summarize fix** turns the spin-off conversation into a short lesson for that step. You can also type the lesson yourself.
-- **Export** saves the runbook; **Finish** saves it and stops the server. A notice says where both copies were already written, with an optional **Save a copy elsewhere…**. Both ask Claude for a "What we learned" section first (skipped when every step was simply done).
+- **Export** saves the runbook; **Finish** saves it, stops the server and hands the runbook to the Claude Code session that started the flow. A notice says where both copies were already written, with an optional **Save a copy elsewhere…**. Both ask Claude for a "What we learned" section first (skipped when every step was simply done).
 
 ## Where things are kept
 
