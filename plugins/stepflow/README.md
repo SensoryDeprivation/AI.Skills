@@ -24,6 +24,7 @@ When Claude gives you a ten-step procedure and step 4 fails, you either scroll b
 | **A Claude spin-off per step** | **Blocked** opens a side panel with a separate Claude conversation that knows the goal and every step. Fix the step there; your main chat and your place in the list stay untouched. |
 | **Lessons that carry over** | **Finish** has Claude write up what worked, what didn't and what was confusing, and saves it as `runbook.md`. The next `/stepflow` for the same procedure finds it and builds the fixes into the steps. |
 | **Finish hands back to Claude** | The Claude Code session that opened the flow gets your answers the moment you press **Finish** and carries on, with no need to tell it you're done. |
+| **Every flow in one tab** | All open stepflows share one page, one tab each. **Finish** closes only that flow; the others keep running. |
 | **Steps that adapt** | When a step goes differently (you add a note, use the spin-off or skip it), Claude rewrites the steps still ahead if they need it. The page updates live and marks them **revised**. |
 | **Cost on every reply** | Each spin-off reply, each step and the whole flow show what Claude cost (an API-equivalent estimate on subscription plans). |
 
@@ -70,7 +71,8 @@ The page opens by itself. Work through the steps top to bottom; only the current
 - **Done** or **Skip** moves you to the next step and closes that step's spin-off.
 - **Blocked** opens the spin-off. Describe what went wrong and press Enter to send; Shift+Enter adds a new line.
 - **Summarize fix** turns the spin-off conversation into a short lesson for that step. You can also type the lesson yourself.
-- **Export** saves the runbook; **Finish** saves it, stops the server and hands the runbook to the Claude Code session that started the flow. A notice says where both copies were already written, with an optional **Save a copy elsewhere…**. Both ask Claude for a "What we learned" section first (skipped when every step was simply done).
+- Each open flow is a tab at the top of the page; starting another `/stepflow` adds a tab instead of opening a new window.
+- **Export** saves the runbook; **Finish** saves it, closes that flow's tab and hands the runbook to the Claude Code session that started the flow. Your other flows keep running. A notice says where both copies were already written, with an optional **Save a copy elsewhere…**. Both ask Claude for a "What we learned" section first (skipped when every step was simply done).
 
 ## Where things are kept
 
@@ -79,6 +81,8 @@ Each flow gets its own folder, `~/.stepflow/<date>-<name>/`:
 - `flow.json`: the steps, their statuses, the spin-off conversations and the lessons. Progress survives closing the tab or restarting the computer.
 - `runbook.md`: written when you click Export or Finish. A copy goes to the runbook library, `~/.claude/stepflow/runbooks/<flow folder>.md`, where later `/stepflow` runs look for it.
 - `context-<step>.md`: what each spin-off was told about the procedure.
+
+The shared server keeps its address and secret in `~/.stepflow/hub.json` and its log in `~/.stepflow/hub.log`.
 
 ## What the spin-off is allowed to do
 
@@ -94,10 +98,11 @@ The page only listens on `127.0.0.1`. Its address contains a random secret, and 
 
 ## Troubleshooting
 
-- **The browser didn't open.** Open `http://127.0.0.1:<port>/?t=<token>` yourself, using the `port` and `token` from the flow's `flow.json`. If you start the server yourself (see below), it also prints this address.
+- **The browser didn't open.** Open `http://127.0.0.1:<port>/?t=<token>` yourself, using the `port` and `token` from `~/.stepflow/hub.json`. The `server.mjs` command (see below) also prints this address.
+- **The page says it can't reach the server.** The hub stops 10 minutes after its last flow closes, or if its process is killed. The next `/stepflow:stepflow` starts it again and the open page reconnects by itself; its log is `~/.stepflow/hub.log`.
 - **The spin-off says "Could not start claude".** Check that `claude --version` works in a new terminal.
-- **Stopping a flow without Finish.** Stop its `node … server.mjs` process. Reopening it with `/stepflow:stepflow <flow name>` reuses the same address.
-- **Running the server yourself:** `node skills/stepflow/scripts/server.mjs ~/.stepflow/<flow>/flow.json`. Add `--no-open` if you don't want it to open a browser.
+- **Stopping every flow without Finish.** Stop the hub: the `node … server.mjs --hub` process (its `pid` is in `~/.stepflow/hub.json`). Reopening a flow with `/stepflow:stepflow <flow name>` keeps its progress.
+- **Opening a flow yourself:** `node skills/stepflow/scripts/server.mjs ~/.stepflow/<flow>/flow.json` adds it to the hub (starting it if needed) and waits until you finish it. Add `--no-open` if you don't want it to open a browser.
 
 ## Development
 

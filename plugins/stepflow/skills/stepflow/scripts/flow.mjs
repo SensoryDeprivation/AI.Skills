@@ -1,6 +1,5 @@
 // Flow file: load/normalize/save, serialized atomic updates, prompts and runbook.
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 
 export const STATUSES = ['pending', 'done', 'blocked', 'skipped'];
@@ -10,7 +9,8 @@ export function normalize(flow) {
   const fill = (obj, key, value) => {
     if (obj[key] === undefined) { obj[key] = value; changed = true; }
   };
-  fill(flow, 'token', randomBytes(16).toString('hex'));
+  // Flows used to run their own server; the hub now owns the address and the secret.
+  for (const key of ['token', 'port']) if (key in flow) { delete flow[key]; changed = true; }
   fill(flow, 'cwd', homedir());
   fill(flow, 'steps', []);
   // Ids end up in HTML attributes and file names, so only allow a safe charset.

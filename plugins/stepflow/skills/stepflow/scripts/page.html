@@ -94,9 +94,23 @@
   .step.chatting { box-shadow: inset 3px 0 0 var(--accent); }
   button.on { border-color: var(--accent); color: var(--accent); }
   @media (max-width: 800px) { aside { width: 100%; bottom: var(--foot-h); } body.side-open main, body.side-open footer { margin-right: 0; right: 0; } }
+  nav#tabs { position: sticky; top: 0; z-index: 4; display: flex; gap: 4px; overflow-x: auto; padding: 8px 16px 0; background: var(--bg); border-bottom: 1px solid var(--border); }
+  nav#tabs:empty { display: none; }
+  body.side-open nav#tabs { margin-right: var(--side-w); }
+  .tab-wrap { display: flex; align-items: center; flex: none; border: 1px solid transparent; border-bottom: none; border-radius: 8px 8px 0 0; margin-bottom: -1px; }
+  .tab-wrap.on { background: var(--card); border-color: var(--border); }
+  .tab { all: unset; box-sizing: border-box; display: flex; gap: 8px; align-items: center; max-width: 280px; padding: 8px 12px; cursor: pointer; color: var(--muted); }
+  .tab-wrap.on .tab { color: var(--text); font-weight: 600; }
+  .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tab-meta { font-size: 12px; font-weight: 400; color: var(--muted); }
+  button.tab-close { border: none; background: none; padding: 4px 10px 4px 0; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+  @media (max-width: 800px) { body.side-open nav#tabs { margin-right: 0; } }
 </style>
 </head>
 <body>
+<nav id="tabs" role="tablist" aria-label="Open stepflows"></nav>
 <main id="app"><p>Loading…</p></main>
 <aside id="side" hidden aria-label="Spin-off conversation"></aside>
 <footer><div>
@@ -109,18 +123,25 @@
   <div class="actions"><button id="dlgOk" class="primary">OK</button><button id="dlgSaveAs">Save a copy elsewhere…</button></div>
 </dialog>
 <script>
+// One page for every open stepflow: the hub serves them all, each flow is a tab.
 const token = new URLSearchParams(location.search).get('t') || '';
-const state = { flow: null, expanded: null, panel: null, drafts: {}, lessonDrafts: {}, working: new Set(), started: {}, exporting: false, finished: false, error: '' };
+const tabs = new Map(); // flow id -> that tab's state (open flows, plus finished ones until their tab is closed)
+let summaries = []; // the hub's open flows, for the tab strip
+let state = null; // the active tab's state
+let hubError = '';
+const newTab = id => ({ id, flow: null, expanded: null, panel: null, drafts: {}, lessonDrafts: {}, working: new Set(), started: {}, exporting: false, finished: false, error: '' });
 const usd = n => (n >= 0.995 ? `$${n.toFixed(2)}` : `${(n * 100).toFixed(n < 0.1 ? 1 : 0)}¢`);
 const totalCost = f => f.steps.reduce((sum, s) => sum + (s.cost || 0), f.extraCost || 0);
 const $ = id => document.getElementById(id);
 
-async function api(method, path, body) {
+async function hubApi(method, path, body) {
   const res = await fetch(path, { method, headers: { 'content-type': 'application/json', 'x-stepflow-token': token }, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
 }
+// A call on one flow: api(st, 'POST', '/steps/s1/status') is POST /api/flows/<id>/steps/s1/status.
+const api = (st, method, sub, body) => hubApi(method, `/api/flows/${encodeURIComponent(st.id)}${sub}`, body);
 
 // --- minimal markdown (input is escaped first, so step text can never inject HTML) ---
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -155,40 +176,76 @@ function md(src) {
 
 // --- navigation ---
 const open = s => s.status === 'pending' || s.status === 'blocked';
-function nextOpenAfter(id) {
-  const steps = state.flow.steps, i = steps.findIndex(s => s.id === id);
+function nextOpenAfter(st, id) {
+  const steps = st.flow.steps, i = steps.findIndex(s => s.id === id);
   return (steps.slice(i + 1).find(open) || steps.find(open) || {}).id ?? null;
 }
 
+async function showTab(id) {
+  if (!tabs.has(id)) return;
+  state = tabs.get(id);
+  history.replaceState(null, '', `#${encodeURIComponent(id)}`);
+  if (!state.flow) {
+    await refresh(state);
+    if (state.flow) state.expanded = (state.flow.steps.find(open) || {}).id ?? null;
+  }
+  render();
+}
+
 // --- rendering ---
+function renderTabs() {
+  const label = t => {
+    const s = summaries.find(x => x.id === t.id);
+    const title = s?.title ?? t.flow?.title ?? t.id;
+    const meta = t.finished ? 'finished' : s ? `${s.done}/${s.total}` : '';
+    const dot = s && (s.busy || s.replanning) ? '<span class="dot" title="Claude is working"></span>' : '';
+    return `<span class="tab-wrap ${t === state ? 'on' : ''}">
+      <button class="tab" role="tab" aria-selected="${t === state}" data-act="tab" data-id="${esc(t.id)}" title="${esc(title)}">${dot}<span class="tab-title">${esc(title)}</span>${meta ? `<span class="tab-meta">${meta}</span>` : ''}</button>
+      ${t.finished ? `<button class="tab-close" data-act="close-tab" data-id="${esc(t.id)}" aria-label="Close ${esc(title)}">✕</button>` : ''}
+    </span>`;
+  };
+  $('tabs').innerHTML = [...tabs.values()].map(label).join('');
+}
+
 function render() {
+  renderTabs();
   const app = $('app');
-  const f = state.flow;
-  if (!f) { app.innerHTML = `<p class="banner">${esc(state.error || 'Loading…')}</p>`; return; }
+  const st = state;
+  document.querySelector('footer').hidden = !st?.flow;
+  document.title = st?.flow ? `${st.flow.title || 'Stepflow'} — Stepflow` : 'Stepflow';
+  const hubBanner = hubError ? `<p class="banner" style="color:var(--error)">${esc(hubError)}</p>` : '';
+  if (!st) {
+    app.innerHTML = `${hubBanner}<p class="banner">No open stepflows. Run <code>/stepflow</code> in Claude Code to start one; it opens here as a tab.</p>`;
+    renderSide();
+    return;
+  }
+  const f = st.flow;
+  if (!f) { app.innerHTML = `${hubBanner}<p class="banner">${esc(st.error || 'Loading…')}</p>`; renderSide(); return; }
   const focused = document.activeElement?.dataset?.focusKey;
   const counts = f.steps.reduce((c, s) => (c[s.status] = (c[s.status] || 0) + 1, c), {});
   const cost = totalCost(f);
   const lastRevision = f.revisions?.at(-1);
   app.innerHTML = `
-    ${state.finished ? `<p class="banner">Finished. Runbook saved to <code>${esc(state.finished)}</code>. The Claude Code session that started this flow now gets your answers and carries on. The server has stopped; you can close this tab.</p>` : ''}
-    ${state.error ? `<p class="banner" style="color:var(--error)">${esc(state.error)}</p>` : ''}
+    ${hubBanner}
+    ${st.finished ? `<p class="banner">Finished. Runbook saved to <code>${esc(st.finished)}</code>. The Claude Code session that started this flow now gets your answers and carries on. Your other stepflows keep running; you can close this tab.</p>` : ''}
+    ${st.error ? `<p class="banner" style="color:var(--error)">${esc(st.error)}</p>` : ''}
     ${lastRevision ? `<p class="banner">Steps after step ${lastRevision.afterStep} were revised: ${esc(lastRevision.note || 'see the steps marked “revised”')}${lastRevision.dropped?.length ? ` Dropped: ${esc(lastRevision.dropped.join('; '))}.` : ''}</p>` : ''}
     <h1>${esc(f.title || 'Stepflow')}</h1>
     <p class="goal">${esc(f.goal || '')}</p>
     <p class="progress">${counts.done || 0} done · ${counts.blocked || 0} blocked · ${counts.skipped || 0} skipped · ${counts.pending || 0} to go${cost ? ` · Claude ${usd(cost)}` : ''}</p>
     ${f.steps.map((s, i) => stepHtml(s, i)).join('')}`;
   renderSide();
-  $('status').textContent = state.exporting ? 'Claude is writing up what was learned…'
-    : state.working.size ? 'Claude is working…'
+  $('status').textContent = st.exporting ? 'Claude is writing up what was learned…'
+    : st.working.size ? 'Claude is working…'
     : f.replanning ? 'Claude is checking whether the remaining steps need to change…' : '';
-  $('export').disabled = $('finish').disabled = state.exporting || !!state.finished;
+  $('export').disabled = $('finish').disabled = st.exporting || !!st.finished;
   if (focused) { const el = document.querySelector(`[data-focus-key="${focused}"]`); if (el) { el.focus(); el.setSelectionRange?.(el.value.length, el.value.length); } }
   document.querySelectorAll('.thread').forEach(t => (t.scrollTop = t.scrollHeight));
 }
 
 function renderSide() {
   const side = $('side');
-  const s = state.panel && step(state.panel);
+  const s = state?.panel && step(state.panel);
   document.body.classList.toggle('side-open', !!s);
   side.hidden = !s;
   if (!s) { side.innerHTML = ''; return; }
@@ -218,15 +275,17 @@ function workingText(id) {
 }
 let ticker = null;
 function tick() {
-  if (!state.working.size) { clearInterval(ticker); ticker = null; return; }
-  api('GET', '/api/flow').then(f => { state.flow.progress = f.progress; }).catch(() => {});
+  if (![...tabs.values()].some(t => t.working.size)) { clearInterval(ticker); ticker = null; return; }
+  const st = state;
+  if (!st?.working.size || st.finished) return;
+  api(st, 'GET', '').then(f => { st.flow.progress = f.progress; }).catch(() => {});
   const el = $('working');
-  if (el && state.panel) el.innerHTML = workingText(state.panel);
+  if (el && st.panel) el.innerHTML = workingText(st.panel);
 }
-function startWorking(id) {
-  state.working.add(id);
-  state.started[id] = Date.now();
-  if (state.flow.progress) delete state.flow.progress[id];
+function startWorking(st, id) {
+  st.working.add(id);
+  st.started[id] = Date.now();
+  if (st.flow.progress) delete st.flow.progress[id];
   ticker ??= setInterval(tick, 1000);
 }
 
@@ -281,38 +340,41 @@ const msgHtml = step => m => m.role === 'user'
     </div>`;
 
 // --- actions ---
-const step = id => state.flow.steps.find(s => s.id === id);
-async function guarded(fn) {
-  try { state.error = ''; await fn(); } catch (e) { state.error = e.message; }
+// Async actions keep the tab they started on (`st`): the user may switch tabs while Claude works.
+const stepOf = (st, id) => st.flow.steps.find(s => s.id === id);
+const step = id => stepOf(state, id);
+async function guarded(st, fn) {
+  try { st.error = ''; await fn(); } catch (e) { st.error = e.message; }
   render();
 }
 
 async function setStatus(id, status) {
-  await guarded(async () => {
-    state.flow = await api('POST', `/api/steps/${id}/status`, { status });
+  const st = state;
+  await guarded(st, async () => {
+    st.flow = await api(st, 'POST', `/steps/${id}/status`, { status });
     if (status === 'done' || status === 'skipped') {
-      state.expanded = nextOpenAfter(id);
-      if (state.panel === id) state.panel = null; // moving on: don't leave the previous step's spin-off open
+      st.expanded = nextOpenAfter(st, id);
+      if (st.panel === id) st.panel = null; // moving on: don't leave the previous step's spin-off open
     }
-    if (status === 'blocked') setTimeout(() => openPanel(id));
+    if (status === 'blocked' && st === state) setTimeout(() => openPanel(id));
   });
 }
 
-async function converse(id, path, body, optimistic) {
-  startWorking(id);
-  if (optimistic) step(id).messages.push({ role: 'user', text: optimistic });
+async function converse(st, id, sub, body, optimistic) {
+  startWorking(st, id);
+  if (optimistic) stepOf(st, id).messages.push({ role: 'user', text: optimistic });
   render();
   try {
-    const { messages } = await api('POST', path, body);
-    step(id).messages = messages;
-    if (path.endsWith('/allow') && !step(id).allowed.includes(body.rule)) step(id).allowed.push(body.rule);
+    const { messages } = await api(st, 'POST', sub, body);
+    stepOf(st, id).messages = messages;
+    if (sub.endsWith('/allow') && !stepOf(st, id).allowed.includes(body.rule)) stepOf(st, id).allowed.push(body.rule);
   } catch (e) {
-    state.error = e.message;
-    await refresh();
+    st.error = e.message;
+    await refresh(st);
   } finally {
-    state.working.delete(id);
+    st.working.delete(id);
     render();
-    document.querySelector(`[data-input="${id}"]`)?.focus();
+    if (st === state) document.querySelector(`[data-input="${id}"]`)?.focus();
   }
 }
 
@@ -320,11 +382,11 @@ function send(id) {
   const text = (state.drafts[id] || '').trim();
   if (!text || state.working.has(id)) return;
   state.drafts[id] = '';
-  converse(id, `/api/steps/${id}/chat`, { message: text }, text);
+  converse(state, id, `/steps/${id}/chat`, { message: text }, text);
 }
 
-async function refresh() {
-  try { state.flow = await api('GET', '/api/flow'); } catch (e) { state.error = e.message; }
+async function refresh(st) {
+  try { st.flow = await api(st, 'GET', ''); } catch (e) { st.error = e.message; }
 }
 
 document.addEventListener('click', async e => {
@@ -336,15 +398,22 @@ document.addEventListener('click', async e => {
     return;
   }
   const { act, id } = b.dataset;
+  if (act === 'tab') return showTab(id);
+  if (act === 'close-tab') {
+    tabs.delete(id);
+    if (state?.id === id) { state = null; const next = tabs.keys().next().value; if (next) return showTab(next); }
+    return render();
+  }
   if (act === 'toggle') { state.expanded = state.expanded === id ? null : id; render(); }
   if (act === 'status') setStatus(id, b.dataset.status);
   if (act === 'chat') { if (state.panel === id) { state.panel = null; render(); } else openPanel(id); }
   if (act === 'close-panel') { state.panel = null; render(); }
-  if (act === 'allow') converse(id, `/api/steps/${id}/allow`, { rule: b.dataset.rule });
+  if (act === 'allow') converse(state, id, `/steps/${id}/allow`, { rule: b.dataset.rule });
   if (act === 'summarize') {
-    startWorking(id); render();
-    await guarded(async () => { const { lesson } = await api('POST', `/api/steps/${id}/summarize`); step(id).lesson = lesson; });
-    state.working.delete(id); render();
+    const st = state;
+    startWorking(st, id); render();
+    await guarded(st, async () => { const { lesson } = await api(st, 'POST', `/steps/${id}/summarize`); stepOf(st, id).lesson = lesson; });
+    st.working.delete(id); render();
   }
 });
 
@@ -355,32 +424,54 @@ document.addEventListener('input', e => {
 document.addEventListener('keydown', e => {
   const id = e.target.dataset?.input;
   if (id && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(id); }
-  if (e.key === 'Escape' && state.panel && !$('dlg').open) { state.panel = null; render(); }
+  if (e.key === 'Escape' && state?.panel && !$('dlg').open) { state.panel = null; render(); }
 });
 document.addEventListener('focusout', e => {
   const id = e.target.dataset?.lesson;
-  if (!id || !step(id)) return;
+  const st = state; // focus leaves the lesson before a tab click switches tabs, so this is still its flow
+  if (!id || !st || st.finished || !stepOf(st, id)) return;
   const lesson = e.target.value;
-  if (lesson === step(id).lesson) { delete state.lessonDrafts[id]; return; }
-  guarded(async () => {
-    state.flow = await api('POST', `/api/steps/${id}/lesson`, { lesson });
-    if (state.lessonDrafts[id] === lesson) delete state.lessonDrafts[id];
+  if (lesson === stepOf(st, id).lesson) { delete st.lessonDrafts[id]; return; }
+  guarded(st, async () => {
+    st.flow = await api(st, 'POST', `/steps/${id}/lesson`, { lesson });
+    if (st.lessonDrafts[id] === lesson) delete st.lessonDrafts[id];
   });
 });
 
-// Live updates: the server changes the flow on its own too (revised steps, spin-off replies).
+// Live updates: the hub's list of open flows (tabs) and the active flow, which the server changes
+// on its own too (revised steps, spin-off replies). `focus` is a flow to switch to once it's listed.
+let focus = decodeURIComponent(location.hash.slice(1)) || null;
 async function poll() {
-  if (state.finished || !state.flow) return;
-  try {
-    const f = await api('GET', '/api/flow');
-    if (f.version === state.flow.version && f.replanning === state.flow.replanning) { state.flow.progress = f.progress; return; }
-    state.flow = f;
-    if (state.expanded && !step(state.expanded)) state.expanded = (f.steps.find(open) || {}).id ?? null;
-    if (state.panel && !step(state.panel)) state.panel = null;
-    render();
-  } catch {}
+  let list;
+  try { list = (await hubApi('GET', '/api/flows')).flows; hubError = ''; } catch {
+    if (!hubError) { hubError = 'Can’t reach the stepflow server. It starts again with the next /stepflow; this page reconnects by itself.'; render(); }
+    return;
+  }
+  summaries = list;
+  for (const s of list) if (!tabs.has(s.id)) tabs.set(s.id, newTab(s.id));
+  // A flow that left the hub without Finish on this page (finished elsewhere, or the server restarted) has no tab any more.
+  for (const [id, t] of tabs) if (!t.finished && !t.exporting && !list.some(s => s.id === id)) { tabs.delete(id); if (state === t) state = null; }
+  if (focus && tabs.has(focus)) { const id = focus; focus = null; return showTab(id); }
+  if (!state && tabs.size) return showTab(tabs.keys().next().value);
+  const st = state, summary = st && list.find(s => s.id === st.id);
+  if (summary && st.flow && (summary.version !== st.flow.version || summary.replanning !== st.flow.replanning)) {
+    try {
+      const f = await api(st, 'GET', '');
+      st.flow = f;
+      if (st.expanded && !stepOf(st, st.expanded)) st.expanded = (f.steps.find(open) || {}).id ?? null;
+      if (st.panel && !stepOf(st, st.panel)) st.panel = null;
+    } catch {}
+  }
+  render();
 }
 setInterval(poll, 1500);
+// The event stream lets the hub know a page is open (so it doesn't open another one) and says which flow
+// to show when one is started or reopened.
+const events = new EventSource(`/api/events?t=${encodeURIComponent(token)}`);
+events.onmessage = e => {
+  const msg = JSON.parse(e.data);
+  if (msg.focus) { focus = msg.focus; poll(); }
+};
 
 // The server has already written both files; the dialog only says where.
 let runbook = { markdown: '', path: '', libraryPath: '' };
@@ -388,18 +479,19 @@ function showSaved() {
   $('dlgPaths').innerHTML = [runbook.path, runbook.libraryPath].map(p => `<li><code>${esc(p)}</code></li>`).join('');
   $('dlg').showModal();
 }
-async function exportTo(path) {
-  state.exporting = true;
+async function exportTo(st, sub) {
+  st.exporting = true;
   render();
-  try { runbook = await api('POST', path); } finally { state.exporting = false; }
+  try { runbook = await api(st, 'POST', sub); } finally { st.exporting = false; }
 }
-$('export').onclick = () => guarded(async () => { await exportTo('/api/export'); showSaved(); });
+$('export').onclick = () => { const st = state; guarded(st, async () => { await exportTo(st, '/export'); if (st === state) showSaved(); }); };
 $('finish').onclick = () => {
-  if (!confirm('Finish this stepflow? Claude writes up what was learned, the runbook is saved, the Claude Code session that started the flow gets your answers, and the local server stops.')) return;
-  guarded(async () => {
-    await exportTo('/api/finish');
-    state.finished = runbook.path;
-    showSaved();
+  const st = state;
+  if (!confirm(`Finish “${st.flow.title || 'this stepflow'}”? Claude writes up what was learned, the runbook is saved and the Claude Code session that started this flow gets your answers. Your other stepflows keep running.`)) return;
+  guarded(st, async () => {
+    await exportTo(st, '/finish');
+    st.finished = runbook.path;
+    if (st === state) showSaved();
   });
 };
 $('dlgOk').onclick = () => $('dlg').close();
@@ -410,14 +502,7 @@ $('dlgSaveAs').onclick = () => {
   a.click();
 };
 
-(async () => {
-  await refresh();
-  if (state.flow) {
-    state.expanded = (state.flow.steps.find(open) || {}).id ?? null;
-    document.title = `${state.flow.title || 'Stepflow'} — Stepflow`;
-  }
-  render();
-})();
+poll();
 </script>
 </body>
 </html>

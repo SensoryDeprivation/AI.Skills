@@ -8,7 +8,7 @@ Scripts live in this skill's `scripts/` directory (`server.mjs`, `flow.mjs`, `cl
 
 ## Pick the mode from the argument
 
-1. **`/stepflow <slug or folder>` naming an existing flow** (a folder under `~/.stepflow/` exists): just restart its server as a background task (see *Start the server*). Don't read or summarize the flow; you'll get it when the user presses Finish.
+1. **`/stepflow <slug or folder>` naming an existing flow** (a folder under `~/.stepflow/` exists): just reopen it as a background task (see *Start the server*). Don't read or summarize the flow; you'll get it when the user presses Finish.
 2. **`/stepflow <path to runbook.md>`**: read the runbook and write a new flow for the same goal with the lessons **folded into the steps**: fix the commands that needed fixing, add the prerequisite steps that were discovered, reword UI steps to match what the user actually saw, drop steps that were skipped as unnecessary. Lessons must not survive as side notes — the new steps should simply work. Then create the flow (below).
 3. **`/stepflow` or `/stepflow <task>`**: use the multi-step instructions already in this conversation, or work out the steps for `<task>`. First look in the runbook library, `~/.claude/stepflow/runbooks/` (`$CLAUDE_CONFIG_DIR/stepflow/runbooks/` if that is set; one `<flow folder name>.md` per flow): if a runbook there covers the same procedure, treat it as mode 2 and fold its lessons in. Then create the flow.
 
@@ -38,19 +38,19 @@ Write `~/.stepflow/<yyyy-mm-dd>-<short-slug>/flow.json` (on Windows `~` is `$env
 - Always fill `expected` with what success looks like: the output to expect (in a fenced block if it's literal output), the file that should exist, or the UI state. The page shows it right under the command; keep it out of `body`.
 - Every command goes in a fenced block (the page adds a Copy button). Click-through steps name the exact menu path.
 - `cwd`: the project directory if the procedure is about one, otherwise the user's home.
-- Leave out `id`, `status`, `token`, `port` — the server fills them in.
+- Leave out `id` and `status` — the server fills them in.
 
 ## Start the server
 
-Run it as a **background task** of your shell tool (Bash or PowerShell with `run_in_background: true`), not detached: it opens the page in the browser itself, and it exits when the user presses **Finish**, which wakes this session with the user's answers.
+Run it as a **background task** of your shell tool (Bash or PowerShell with `run_in_background: true`), not detached:
 
 ```
 node "<skill dir>/scripts/server.mjs" "<flow folder>/flow.json"
 ```
 
-If the flow's server is already running (e.g. started from another session), this command waits for it to stop and then reports the same way, so the session that ran it last still gets woken.
+All flows share one local server (the hub), and the page shows each open flow as a tab. The command adds the flow to the hub, starting the hub if none is running, and opens the page (or, if the page is already open, switches it to the new tab). Then it waits: when the user presses **Finish** on this flow's tab, only this flow closes and the command exits, which wakes this session with the user's answers. Other flows and the hub keep running. If the same flow is already open (e.g. from another session), it reports the same way, so the session that ran it last still gets woken.
 
-Then tell the user, in one or two lines: the page opened, the flow folder name (so they can `/stepflow <name>` later to reopen it), and that **Finish** hands their answers straight back to this session (no need to tell you), and saves a write-up of what worked, what didn't and what was confusing as `runbook.md` in that folder and in the runbook library. The URL contains a secret token and is saved with the port in `flow.json`, so reopening reuses it; don't print it unless the browser didn't open. The server stops if this Claude Code session ends; `/stepflow <name>` restarts it with all progress kept.
+Then tell the user, in one or two lines: the page opened (or the flow is a new tab on it), the flow folder name (so they can `/stepflow <name>` later to reopen it), and that **Finish** hands their answers straight back to this session (no need to tell you), and saves a write-up of what worked, what didn't and what was confusing as `runbook.md` in that folder and in the runbook library. The URL contains a secret token (kept in `~/.stepflow/hub.json`); don't print it unless the browser didn't open. The hub runs on its own, outliving this session, and stops 10 minutes after its last flow closes; `/stepflow <name>` reopens a flow with all progress kept.
 
 ## When Finish wakes you
 
@@ -69,4 +69,4 @@ Every Claude turn the page runs (spin-off replies, Summarize fix, replans, the l
 - Runs `claude -p --permission-mode dontAsk` in the flow's `cwd`: the user's allow rules apply. Anything else it tries, file edits included, is blocked at once (no prompt, no PermissionRequest hooks) and shown under its reply with an **Allow & retry** button. For shell tools that allows that exact command for that step only; for tools without a command (e.g. Edit, Write, WebFetch, MCP tools) it allows the whole tool for that step, and the page labels those "whole tool".
 - While it works, the panel shows the elapsed time and the tool it is running.
 - **Summarize fix** turns the spin-off conversation into the step's lesson; the lesson field can also be edited by hand.
-- State (statuses, threads, lessons, costs, revisions) is in `flow.json`; nothing is lost by closing the tab or rebooting.
+- State (statuses, threads, lessons, costs, revisions) is in `flow.json`; nothing is lost by closing the browser or rebooting.

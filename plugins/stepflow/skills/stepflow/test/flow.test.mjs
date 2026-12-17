@@ -35,11 +35,14 @@ test('normalize fills missing fields and is idempotent', () => {
     assert.deepEqual(s.allowed, []);
     assert.deepEqual(s.messages, []);
   }
-  assert.match(flow.token, /^[0-9a-f]{32}$/);
   assert.ok(flow.cwd);
-  const token = flow.token;
   assert.equal(normalize(flow), false);
-  assert.equal(flow.token, token);
+});
+
+test('normalize drops the token and port flows had before the hub', () => {
+  const flow = { ...sample(), token: 'abc', port: 1234 };
+  assert.equal(normalize(flow), true);
+  assert.equal('token' in flow || 'port' in flow, false);
 });
 
 test('normalize keeps existing values', () => {
@@ -57,7 +60,7 @@ test('loadFlow saves normalized flow to disk', () => {
   const path = tempFlow();
   const flow = loadFlow(path);
   const onDisk = JSON.parse(readFileSync(path, 'utf8'));
-  assert.equal(onDisk.token, flow.token);
+  assert.deepEqual(onDisk.steps.map(s => s.id), flow.steps.map(s => s.id));
 });
 
 test('concurrent store updates both apply', async () => {
