@@ -15,12 +15,10 @@ If the scan is clean, stage the relevant files. Prefer specific file paths over 
 ## Step 3 — Commit message
 If the user has not provided a commit message, ask for one. The message should describe the *why*, not the what. Subject line under 72 characters.
 
-Commit with co-author attribution:
+Commit without any Claude attribution (no `Co-Authored-By` trailer, no "Generated with Claude Code" line):
 ```
 git commit -m "$(cat <<'EOF'
 <message>
-
-Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>
 EOF
 )"
 ```
