@@ -39,6 +39,17 @@
       "category": "productivity",
       "source": "./plugins/health-patterns",
       "homepage": "https://github.com/SensoryDeprivation/AI.Skills"
+    },
+    {
+      "name": "pareto",
+      "description": "Finds the vital few: the 20% of components that drive 80% of results, then zooms into those to find their own vital few, level by level",
+      "author": {
+        "name": "Adam Jaszczurowski",
+        "url": "https://github.com/SensoryDeprivation"
+      },
+      "category": "productivity",
+      "source": "./plugins/pareto",
+      "homepage": "https://github.com/SensoryDeprivation/AI.Skills"
     }
   ]
 }

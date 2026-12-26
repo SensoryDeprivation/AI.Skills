@@ -47,6 +47,16 @@ Install on its own, without the skills above (details in [plugins/stepflow/READM
 |-------|-------------|
 | `/health-patterns:health-patterns` | Turns health and wellbeing talk into a `when → what` log (`~/health-log.csv`) of what you said; asks follow-up questions and connects new statements to old ones. No advice. |
 
+## Pareto (separate plugin)
+
+```
+/plugin install pareto@AI.Skills
+```
+
+| Skill | Description |
+|-------|-------------|
+| `/pareto:pareto` | 80/20 analysis that zooms in: finds the few components driving most of a result, then the few parts inside those, one level at a time (usually 1–2 levels, rarely 4). You choose when to go deeper. |
+
 ## License
 
 [CC BY 4.0](LICENSE) — free to use and adapt with attribution.
