@@ -312,6 +312,33 @@ test('a hub with no open flows calls onIdle', async () => {
   assert.equal(idle, true);
 });
 
+test('stop needs the secret, replies, then calls onStop', async () => {
+  assert.equal((await call('POST', '/api/stop')).status, 404); // a hub without onStop can't be stopped from the page
+  hub.close();
+  let stopped = false;
+  hub = await startHub({ port: 0, onStop: () => { stopped = true; } });
+  assert.equal((await call('POST', '/api/stop', null, { auth: false })).status, 403);
+  assert.equal(stopped, false);
+  const r = await call('POST', '/api/stop');
+  assert.equal(r.status, 200);
+  await until(() => stopped);
+});
+
+test('stop kills a running spin-off before calling onStop', async () => {
+  hub.close();
+  let stopped = false;
+  hub = await startHub({ port: 0, onStop: () => { stopped = true; } });
+  id = hub.addFlow(flowPath).id;
+  process.env.FAKE_DELAY = '10000';
+  const chat = f('POST', '/steps/s1/chat', { message: 'x' });
+  await until(() => calls() === 1);
+  const start = Date.now();
+  await call('POST', '/api/stop');
+  await until(() => stopped);
+  assert.ok(Date.now() - start < 5000, 'onStop waited for the turn to finish instead of killing it');
+  assert.match((await chat).body.messages.at(-1).error, /stopped/i);
+});
+
 function runCli(path) {
   const child = spawn(process.execPath, [cli, path, '--no-open']);
   let out = '';

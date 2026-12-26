@@ -13,7 +13,7 @@ import {
   createStore, contextPrompt, statusLine, renderRunbook, learningInput, hasLearnings, LEARN_PROMPT, STATUSES,
   REPLAN_PROMPT, replanInput, parseReplan, applyReplan, replaceable, deviated,
 } from './flow.mjs';
-import { runClaude } from './claude.mjs';
+import { runClaude, stopAll } from './claude.mjs';
 
 const SELF = fileURLToPath(import.meta.url);
 const PAGE = fileURLToPath(new URL('./page.html', import.meta.url));
@@ -246,8 +246,9 @@ function openFlow(flowPath, id) {
 }
 
 // The hub. Returns null when another hub already serves this STEPFLOW_HOME.
-// `onIdle` runs once it has had no open flows for `idleMs` (the CLI hub exits then).
-export async function startHub({ port: wantedPort, onIdle, idleMs = IDLE_MS } = {}) {
+// `onIdle` runs once it has had no open flows for `idleMs` (the CLI hub exits then);
+// `onStop` runs when the page's Stop server button is pressed, once the reply is sent and running Claude turns are killed.
+export async function startHub({ port: wantedPort, onIdle, onStop, idleMs = IDLE_MS } = {}) {
   mkdirSync(stepflowHome(), { recursive: true });
   // The secret is created once (exclusively, so hubs racing to start share it) and kept across restarts,
   // so an open page reconnects to a restarted hub.
@@ -309,6 +310,11 @@ export async function startHub({ port: wantedPort, onIdle, idleMs = IDLE_MS } = 
       return;
     }
     const body = req.method === 'POST' ? await readBody(req) : {};
+    if (req.method === 'POST' && url.pathname === '/api/stop') {
+      if (!onStop) throw new HttpError(404, 'Not found');
+      res.on('finish', () => stopAll().then(onStop)); // running spin-offs die with the hub
+      return { stopping: true };
+    }
     if (url.pathname === '/api/flows') {
       if (req.method === 'GET') return { flows: [...flows.values()].map(f => f.summary()) };
       if (req.method !== 'POST') throw new HttpError(404, 'Not found');
@@ -420,7 +426,7 @@ if (process.argv[1] && resolve(process.argv[1]) === SELF) {
     detach(['--hub'], ['ignore', log, log]);
     process.exit(0);
   } else if (arg === '--hub') {
-    const hub = await startHub({ onIdle: () => process.exit(0) });
+    const hub = await startHub({ onIdle: () => process.exit(0), onStop: () => process.exit(0) });
     if (!hub) process.exit(0); // another hub got there first
     console.log(`${new Date().toISOString()} hub listening on ${hub.port} (pid ${process.pid})`);
   } else if (arg) {

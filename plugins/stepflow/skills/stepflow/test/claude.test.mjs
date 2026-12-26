@@ -93,6 +93,19 @@ test('timeout kills the whole process tree', async () => {
   assert.equal(existsSync(mark), false, 'grandchild survived the timeout');
 });
 
+test('stopAll kills running turns, tool subprocesses too, and waits for them', async () => {
+  const { stopAll } = await import('../scripts/claude.mjs');
+  const mark = join(mkdtempSync(join(tmpdir(), 'stepflow-')), 'mark');
+  process.env.FAKE_MODE = 'grandchild';
+  process.env.FAKE_MARK = mark;
+  const turn = runClaude({ ...base, isFirst: false, allowed: [] });
+  await new Promise(res => setTimeout(res, 500));
+  await stopAll();
+  assert.match((await turn).error, /stopped/i);
+  await new Promise(res => setTimeout(res, 2000));
+  assert.equal(existsSync(mark), false, 'grandchild survived stopAll');
+});
+
 test('windows: resolves the real binary behind npm\'s claude.cmd shim', async () => {
   const { resolveClaude } = await import('../scripts/claude.mjs');
   const { writeFileSync, mkdirSync } = await import('node:fs');

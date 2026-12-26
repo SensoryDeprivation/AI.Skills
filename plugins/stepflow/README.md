@@ -99,7 +99,7 @@ The page only listens on `127.0.0.1`. Its address contains a random secret, and 
 ## Troubleshooting
 
 - **The browser didn't open.** Open `http://127.0.0.1:<port>/?t=<token>` yourself, using the `port` and `token` from `~/.stepflow/hub.json`. The `server.mjs` command (see below) also prints this address.
-- **The page says it can't reach the server.** The hub stops 10 minutes after its last flow closes, or if its process is killed. The next `/stepflow:stepflow` starts it again and the open page reconnects by itself; its log is `~/.stepflow/hub.log`.
+- **The page says it can't reach the server.** The hub stops 10 minutes after its last flow closes, when you press **Stop server** in the top bar (which also shows whether it is running), or if its process is killed. The next `/stepflow:stepflow` starts it again and the open page reconnects by itself; its log is `~/.stepflow/hub.log`.
 - **The spin-off says "Could not start claude".** Check that `claude --version` works in a new terminal.
 - **Stopping every flow without Finish.** Stop the hub: the `node … server.mjs --hub` process (its `pid` is in `~/.stepflow/hub.json`). Reopening a flow with `/stepflow:stepflow <flow name>` keeps its progress.
 - **Opening a flow yourself:** `node skills/stepflow/scripts/server.mjs ~/.stepflow/<flow>/flow.json` adds it to the hub (starting it if needed) and waits until you finish it. Add `--no-open` if you don't want it to open a browser.

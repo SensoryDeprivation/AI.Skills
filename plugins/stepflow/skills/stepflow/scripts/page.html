@@ -41,7 +41,7 @@
   .md pre { position: relative; background: var(--code); padding: 12px 14px; border-radius: 8px; overflow-x: auto; margin: 8px 0; }
   .md pre code { background: none; padding: 0; white-space: pre; }
   .md a { color: var(--accent); }
-  .copy { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 2px 8px; }
+  .copy { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 2px 8px; user-select: none; }
   button { font: inherit; border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: 7px; padding: 6px 12px; cursor: pointer; }
   button:hover:not(:disabled) { border-color: var(--accent); }
   button:disabled { opacity: .5; cursor: default; }
@@ -94,10 +94,14 @@
   .step.chatting { box-shadow: inset 3px 0 0 var(--accent); }
   button.on { border-color: var(--accent); color: var(--accent); }
   @media (max-width: 800px) { aside { width: 100%; bottom: var(--foot-h); } body.side-open main, body.side-open footer { margin-right: 0; right: 0; } }
-  nav#tabs { position: sticky; top: 0; z-index: 4; display: flex; gap: 4px; overflow-x: auto; padding: 8px 16px 0; background: var(--bg); border-bottom: 1px solid var(--border); }
-  nav#tabs:empty { display: none; }
-  body.side-open nav#tabs { margin-right: var(--side-w); }
-  .tab-wrap { display: flex; align-items: center; flex: none; border: 1px solid transparent; border-bottom: none; border-radius: 8px 8px 0 0; margin-bottom: -1px; }
+  /* The bottom line is an inset shadow, not a border, so the active tab covers it without overflowing the bar. */
+  header#bar { position: sticky; top: 0; z-index: 4; display: flex; align-items: flex-end; gap: 12px; padding: 8px 16px 0; background: var(--bg); box-shadow: inset 0 -1px 0 var(--border); }
+  body.side-open header#bar { margin-right: var(--side-w); }
+  #tabs { flex: 1; min-width: 0; display: flex; gap: 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+  .server { flex: none; display: flex; gap: 8px; align-items: center; padding-bottom: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .server .dot.off { background: var(--error); }
+  .server button { font-size: 12px; padding: 2px 10px; }
+  .tab-wrap { display: flex; align-items: center; flex: none; border: 1px solid transparent; border-bottom: none; border-radius: 8px 8px 0 0; }
   .tab-wrap.on { background: var(--card); border-color: var(--border); }
   .tab { all: unset; box-sizing: border-box; display: flex; gap: 8px; align-items: center; max-width: 280px; padding: 8px 12px; cursor: pointer; color: var(--muted); }
   .tab-wrap.on .tab { color: var(--text); font-weight: 600; }
@@ -106,11 +110,14 @@
   .tab-meta { font-size: 12px; font-weight: 400; color: var(--muted); }
   button.tab-close { border: none; background: none; padding: 4px 10px 4px 0; color: var(--muted); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
-  @media (max-width: 800px) { body.side-open nav#tabs { margin-right: 0; } }
+  @media (max-width: 800px) { body.side-open header#bar { margin-right: 0; } }
 </style>
 </head>
 <body>
-<nav id="tabs" role="tablist" aria-label="Open stepflows"></nav>
+<header id="bar">
+  <nav id="tabs" role="tablist" aria-label="Open stepflows"></nav>
+  <div class="server"><span class="dot" id="serverDot"></span><span id="serverText" role="status"></span><button id="stop" class="warn" title="Stop the stepflow server. Progress is kept; /stepflow <name> reopens a flow.">Stop server</button></div>
+</header>
 <main id="app"><p>Loading…</p></main>
 <aside id="side" hidden aria-label="Spin-off conversation"></aside>
 <footer><div>
@@ -129,10 +136,13 @@ const tabs = new Map(); // flow id -> that tab's state (open flows, plus finishe
 let summaries = []; // the hub's open flows, for the tab strip
 let state = null; // the active tab's state
 let hubError = '';
+let toBottom = false; // set when the user sends, so their own message is in view
 const newTab = id => ({ id, flow: null, expanded: null, panel: null, drafts: {}, lessonDrafts: {}, working: new Set(), started: {}, exporting: false, finished: false, error: '' });
 const usd = n => (n >= 0.995 ? `$${n.toFixed(2)}` : `${(n * 100).toFixed(n < 0.1 ? 1 : 0)}¢`);
 const totalCost = f => f.steps.reduce((sum, s) => sum + (s.cost || 0), f.extraCost || 0);
 const $ = id => document.getElementById(id);
+// Replacing unchanged HTML on every poll would drop the user's text selection, so only real changes reach the DOM.
+const setHtml = (el, html) => { if (el._html === html) return false; el._html = html; el.innerHTML = html; return true; };
 
 async function hubApi(method, path, body) {
   const res = await fetch(path, { method, headers: { 'content-type': 'application/json', 'x-stepflow-token': token }, body: body ? JSON.stringify(body) : undefined });
@@ -204,7 +214,11 @@ function renderTabs() {
       ${t.finished ? `<button class="tab-close" data-act="close-tab" data-id="${esc(t.id)}" aria-label="Close ${esc(title)}">✕</button>` : ''}
     </span>`;
   };
-  $('tabs').innerHTML = [...tabs.values()].map(label).join('');
+  setHtml($('tabs'), [...tabs.values()].map(label).join(''));
+  const up = !hubError, stopped = hubError === STOPPED;
+  $('serverDot').className = `dot${up ? '' : ' off'}`;
+  $('serverText').textContent = up ? `Server running on port ${location.port}` : stopped ? 'Server stopped' : 'Server unreachable';
+  $('stop').hidden = !up;
 }
 
 function render() {
@@ -215,17 +229,17 @@ function render() {
   document.title = st?.flow ? `${st.flow.title || 'Stepflow'} — Stepflow` : 'Stepflow';
   const hubBanner = hubError ? `<p class="banner" style="color:var(--error)">${esc(hubError)}</p>` : '';
   if (!st) {
-    app.innerHTML = `${hubBanner}<p class="banner">No open stepflows. Run <code>/stepflow</code> in Claude Code to start one; it opens here as a tab.</p>`;
+    setHtml(app, `${hubBanner}<p class="banner">No open stepflows. Run <code>/stepflow</code> in Claude Code to start one; it opens here as a tab.</p>`);
     renderSide();
     return;
   }
   const f = st.flow;
-  if (!f) { app.innerHTML = `${hubBanner}<p class="banner">${esc(st.error || 'Loading…')}</p>`; renderSide(); return; }
+  if (!f) { setHtml(app, `${hubBanner}<p class="banner">${esc(st.error || 'Loading…')}</p>`); renderSide(); return; }
   const focused = document.activeElement?.dataset?.focusKey;
   const counts = f.steps.reduce((c, s) => (c[s.status] = (c[s.status] || 0) + 1, c), {});
   const cost = totalCost(f);
   const lastRevision = f.revisions?.at(-1);
-  app.innerHTML = `
+  setHtml(app, `
     ${hubBanner}
     ${st.finished ? `<p class="banner">Finished. Runbook saved to <code>${esc(st.finished)}</code>. The Claude Code session that started this flow now gets your answers and carries on. Your other stepflows keep running; you can close this tab.</p>` : ''}
     ${st.error ? `<p class="banner" style="color:var(--error)">${esc(st.error)}</p>` : ''}
@@ -233,14 +247,13 @@ function render() {
     <h1>${esc(f.title || 'Stepflow')}</h1>
     <p class="goal">${esc(f.goal || '')}</p>
     <p class="progress">${counts.done || 0} done · ${counts.blocked || 0} blocked · ${counts.skipped || 0} skipped · ${counts.pending || 0} to go${cost ? ` · Claude ${usd(cost)}` : ''}</p>
-    ${f.steps.map((s, i) => stepHtml(s, i)).join('')}`;
+    ${f.steps.map((s, i) => stepHtml(s, i)).join('')}`);
   renderSide();
   $('status').textContent = st.exporting ? 'Claude is writing up what was learned…'
     : st.working.size ? 'Claude is working…'
     : f.replanning ? 'Claude is checking whether the remaining steps need to change…' : '';
   $('export').disabled = $('finish').disabled = st.exporting || !!st.finished;
-  if (focused) { const el = document.querySelector(`[data-focus-key="${focused}"]`); if (el) { el.focus(); el.setSelectionRange?.(el.value.length, el.value.length); } }
-  document.querySelectorAll('.thread').forEach(t => (t.scrollTop = t.scrollHeight));
+  if (focused && document.activeElement?.dataset?.focusKey !== focused) { const el = document.querySelector(`[data-focus-key="${focused}"]`); if (el) { el.focus(); el.setSelectionRange?.(el.value.length, el.value.length); } }
 }
 
 function renderSide() {
@@ -248,22 +261,31 @@ function renderSide() {
   const s = state?.panel && step(state.panel);
   document.body.classList.toggle('side-open', !!s);
   side.hidden = !s;
-  if (!s) { side.innerHTML = ''; return; }
+  if (!s) { setHtml(side, ''); return; }
   const n = state.flow.steps.indexOf(s) + 1;
   const working = state.working.has(s.id);
-  side.innerHTML = `
+  // Follow new output only while the reader is at the bottom; someone scrolled up to read keeps their place.
+  const old = side.querySelector('.thread'), sameThread = side.dataset.thread === `${state.id}/${s.id}`;
+  const follow = toBottom || !old || !sameThread || old.scrollHeight - old.scrollTop - old.clientHeight < 40;
+  const top = old?.scrollTop;
+  toBottom = false;
+  side.dataset.thread = `${state.id}/${s.id}`;
+  const changed = setHtml(side, `
     <div class="side-head">
       <div><h2>Spin-off · Step ${n}</h2><p>${esc(s.title)}${s.status === 'pending' ? '' : ' · ' + esc(s.status)}${s.cost ? ` · ${usd(s.cost)} so far` : ''}</p></div>
       <button data-act="close-panel" aria-label="Close spin-off">✕</button>
     </div>
     <div class="thread">
       ${s.messages.length ? s.messages.map(msgHtml(s)).join('') : '<p class="empty">Ask Claude about this step. It knows the goal, every step and their statuses, and can run commands to diagnose.</p>'}
-      ${working ? `<p class="working" id="working">${workingText(s.id)}</p>` : ''}
+      ${working ? '<p class="working" id="working"></p>' : ''}
     </div>
     <div class="compose">
       <textarea rows="3" data-focus-key="in-${esc(s.id)}" data-input="${esc(s.id)}" placeholder="Describe what happened, paste the error…" ${working || state.finished ? 'disabled' : ''}>${esc(state.drafts[s.id] || '')}</textarea>
       <p class="hint">Enter to send · Shift+Enter for a new line · Esc to close</p>
-    </div>`;
+    </div>`);
+  // The ticking clock is filled in outside the HTML compared above, so it doesn't count as a change.
+  if (working) $('working').innerHTML = workingText(s.id);
+  if (changed) { const t = side.querySelector('.thread'); t.scrollTop = follow ? t.scrollHeight : top; }
 }
 
 // "Claude is working… 1m 05s · Bash: ls -la". The server reports the current tool; the page ticks the clock.
@@ -363,6 +385,7 @@ async function setStatus(id, status) {
 async function converse(st, id, sub, body, optimistic) {
   startWorking(st, id);
   if (optimistic) stepOf(st, id).messages.push({ role: 'user', text: optimistic });
+  toBottom = true;
   render();
   try {
     const { messages } = await api(st, 'POST', sub, body);
@@ -441,6 +464,7 @@ document.addEventListener('focusout', e => {
 // Live updates: the hub's list of open flows (tabs) and the active flow, which the server changes
 // on its own too (revised steps, spin-off replies). `focus` is a flow to switch to once it's listed.
 let focus = decodeURIComponent(location.hash.slice(1)) || null;
+const STOPPED = 'The stepflow server was stopped. Progress is saved; the next /stepflow starts it again and this page reconnects by itself.';
 async function poll() {
   let list;
   try { list = (await hubApi('GET', '/api/flows')).flows; hubError = ''; } catch {
@@ -495,6 +519,13 @@ $('finish').onclick = () => {
   });
 };
 $('dlgOk').onclick = () => $('dlg').close();
+$('stop').onclick = async () => {
+  const open = [...tabs.values()].filter(t => !t.finished).length;
+  const busy = summaries.reduce((n, s) => n + (s.busy || 0), 0);
+  if (!confirm(`Stop the stepflow server?${open ? ` ${open} open flow${open > 1 ? 's' : ''} close without Finish; their Claude Code sessions are told the server stopped.` : ''}${busy ? ` ${busy} running spin-off${busy > 1 ? 's are' : ' is'} stopped.` : ''} Progress is saved, and /stepflow <name> reopens a flow.`)) return;
+  try { await hubApi('POST', '/api/stop'); hubError = STOPPED; } catch (e) { hubError = e.message; }
+  render();
+};
 $('dlgSaveAs').onclick = () => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([runbook.markdown], { type: 'text/markdown' }));

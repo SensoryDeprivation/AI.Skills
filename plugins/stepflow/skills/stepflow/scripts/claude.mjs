@@ -38,6 +38,12 @@ function killTree(child) {
   }
 }
 
+// Every running turn's stop function, so a stopping hub doesn't leave claude processes running (and billing).
+const live = new Set();
+export function stopAll() {
+  return Promise.all([...live].map(stop => stop()));
+}
+
 // A short, one-line description of what a tool call is doing, for the progress line.
 const describe = (name, input = {}) => {
   const detail = input.command ?? input.file_path ?? input.pattern ?? input.url ?? input.query ?? '';
@@ -54,9 +60,13 @@ export function runClaude({ message, cwd, sessionId, isFirst, contextFile, allow
   if (allowed.length) args.push('--allowedTools', ...allowed);
 
   return new Promise(resolve => {
-    let stdout = '', stderr = '', settled = false, timedOut = false;
-    const done = result => { if (!settled) { settled = true; clearTimeout(timer); resolve({ sessionId, denials: [], text: '', cost: 0, ...result }); } };
+    let stdout = '', stderr = '', settled = false, timedOut = false, stopped = false;
+    let closed;
+    const exited = new Promise(r => (closed = r));
+    const stop = () => { stopped = true; killTree(child); return exited; };
+    const done = result => { if (!settled) { settled = true; clearTimeout(timer); live.delete(stop); closed(); resolve({ sessionId, denials: [], text: '', cost: 0, ...result }); } };
     const child = spawn(bin, args, { cwd, windowsHide: true, detached: process.platform !== 'win32' });
+    live.add(stop);
     // On timeout kill the whole tree (tool subprocesses too); resolve once the process has exited.
     const timer = setTimeout(() => { timedOut = true; killTree(child); }, timeoutMs);
     // stream-json: one event per line. Report tool calls as they start; keep the final result line.
@@ -78,6 +88,7 @@ export function runClaude({ message, cwd, sessionId, isFirst, contextFile, allow
     child.stderr.on('data', d => (stderr += d));
     child.on('error', err => done({ error: `Could not start claude: ${err.message}` }));
     child.on('close', code => {
+      if (stopped) return done({ error: 'Stopped: the stepflow server was stopped' });
       if (timedOut) return done({ error: `Claude timed out after ${Math.round(timeoutMs / 1000)}s` });
       if (pending) onLine(pending);
       const r = last;
