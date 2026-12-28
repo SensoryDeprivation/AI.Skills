@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stepchoice (prototype)</title>
+<style>
+  :root {
+    --bg: #f2f6f3; --card: #ffffff; --text: #16201b; --muted: #5b6b63; --border: #d3ddd7;
+    --accent: #0b6b4f; --on-accent: #ffffff; --accent-soft: #dfeee7; --open: #c2410c; --code: #e9f0ec;
+    --side-w: min(520px, 46vw);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0e1512; --card: #15201b; --text: #e4ede8; --muted: #92a39a; --border: #283731;
+      --accent: #3fae86; --on-accent: #04130d; --accent-soft: #1a382d; --open: #f08a4b; --code: #1c2a24;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 96px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .why { color: var(--muted); margin: 0 0 4px; }
+  .progress { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+  .proto { font-size: 12px; background: var(--code); padding: 6px 10px; border-radius: 6px; margin-bottom: 16px; color: var(--muted); }
+  .q { background: var(--card); border: 1px solid var(--border); border-radius: 10px; margin-bottom: 12px; padding: 14px 16px 16px; }
+  .q.chatting { box-shadow: inset 3px 0 0 var(--accent); }
+  .qhead { display: flex; gap: 12px; align-items: center; }
+  .num { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 600; border: 1.5px solid var(--open); color: var(--open); flex: none; }
+  .q.decided .num { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .qtitle { flex: 1; font-weight: 600; }
+  .state { font-size: 12px; color: var(--open); }
+  .q.decided .state { color: var(--accent); }
+  .context { color: var(--muted); margin: 6px 0 10px 38px; font-size: 14px; }
+  .opts { margin-left: 38px; display: flex; flex-direction: column; gap: 6px; }
+  label.opt { display: flex; gap: 10px; align-items: flex-start; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+  label.opt:hover { border-color: var(--accent); }
+  label.opt.sel { border-color: var(--accent); background: var(--accent-soft); }
+  label.opt input { margin-top: 4px; accent-color: var(--accent); }
+  .otext { flex: 1; }
+  .oname { font-weight: 600; }
+  .odesc { color: var(--muted); font-size: 14px; }
+  .tag { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: 1px 7px; border-radius: 999px; margin-left: 6px; vertical-align: 1px; }
+  .tag.pick { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent); }
+  .tag.chat { background: var(--code); color: var(--muted); border: 1px solid var(--border); }
+  .other input[type=text], .note { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; margin-top: 4px; }
+  .qfoot { display: flex; gap: 8px; align-items: center; margin: 12px 0 0 38px; }
+  .qfoot .note { flex: 1; margin: 0; }
+  button { font: inherit; border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: 7px; padding: 6px 12px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  button.discuss { display: inline-flex; gap: 8px; align-items: center; padding: 6px 14px 6px 12px; border: 1.5px solid var(--accent); border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-weight: 600; white-space: nowrap; }
+  button.discuss.on { background: var(--accent); color: var(--on-accent); }
+  button.discuss .count { background: var(--accent); color: var(--on-accent); border-radius: 999px; font-size: 12px; padding: 0 7px; line-height: 18px; }
+  button.discuss.on .count { background: var(--on-accent); color: var(--accent); }
+  footer { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); border-top: 1px solid var(--border); }
+  footer div { max-width: 860px; margin: 0 auto; padding: 10px 16px; display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+  footer .status { flex: 1; color: var(--muted); font-size: 13px; }
+  header#bar { position: sticky; top: 0; z-index: 4; display: flex; align-items: flex-end; gap: 12px; padding: 8px 16px 0; background: var(--bg); box-shadow: inset 0 -1px 0 var(--border); }
+  #tabs { flex: 1; display: flex; gap: 4px; overflow-x: auto; }
+  .tab { all: unset; display: flex; gap: 8px; align-items: center; padding: 8px 12px; cursor: pointer; color: var(--muted); border: 1px solid transparent; border-bottom: none; border-radius: 8px 8px 0 0; white-space: nowrap; }
+  .tab.on { background: var(--card); border-color: var(--border); color: var(--text); font-weight: 600; }
+  .tab-meta { font-size: 12px; font-weight: 400; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--open); }
+  .tab.done .dot { background: var(--accent); }
+  .server { padding-bottom: 6px; font-size: 13px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+  .server .dot { background: var(--accent); }
+  aside { position: fixed; top: 0; right: 0; bottom: 0; width: var(--side-w); background: var(--card); border-left: 1px solid var(--border); display: flex; flex-direction: column; z-index: 5; }
+  aside[hidden] { display: none; }
+  body.side-open main { margin-right: var(--side-w); margin-left: max(0px, calc((100vw - var(--side-w) - 860px) / 2)); }
+  body.side-open footer, body.side-open header#bar { margin-right: var(--side-w); }
+  body.side-open footer { right: var(--side-w); margin-right: 0; }
+  .side-head { display: flex; gap: 10px; align-items: flex-start; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+  .side-head div { flex: 1; }
+  .side-head h2 { font-size: 15px; margin: 0; }
+  .side-head p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+  .thread { flex: 1; overflow-y: auto; padding: 8px 16px; }
+  .msg { padding: 8px 12px; border-radius: 8px; margin: 6px 0; white-space: pre-wrap; }
+  .msg.user { background: var(--code); }
+  .msg.assistant { border: 1px solid var(--border); }
+  .cost { font-size: 12px; color: var(--muted); text-align: right; }
+  .working { color: var(--muted); font-style: italic; margin: 6px 0; }
+  .empty { color: var(--muted); font-size: 14px; }
+  .compose { padding: 10px 16px 12px; border-top: 1px solid var(--border); }
+  .compose textarea { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; resize: vertical; }
+  .compose .row { display: flex; gap: 8px; margin-top: 8px; align-items: center; }
+  .hint { font-size: 12px; color: var(--muted); flex: 1; }
+  dialog { max-width: 720px; width: calc(100% - 32px); background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 10px; }
+  dialog pre { background: var(--code); padding: 12px; border-radius: 8px; white-space: pre-wrap; font: 13px/1.45 ui-monospace, Consolas, monospace; max-height: 60vh; overflow: auto; }
+</style>
+</head>
+<body>
+<header id="bar">
+  <nav id="tabs"></nav>
+  <div class="server"><span class="dot"></span>Server running</div>
+</header>
+<main id="main"></main>
+<aside id="side" hidden>
+  <div class="side-head">
+    <div><h2 id="sideTitle"></h2><p>Side-chat about this question. Claude knows the whole decision set and can read your project.</p></div>
+    <button id="sideClose" title="Close">✕</button>
+  </div>
+  <div class="thread" id="thread"></div>
+  <div class="compose">
+    <textarea id="input" rows="3" placeholder="Ask about this choice…  (Enter sends, Shift+Enter new line)"></textarea>
+    <div class="row">
+      <span class="hint">When you've reached a conclusion, turn it into an option.</span>
+      <button id="toOption" class="primary">Add as option</button>
+    </div>
+  </div>
+</aside>
+<footer><div><span class="status" id="status"></span><button id="finish" class="primary">Finish → send to Claude</button></div></footer>
+<dialog id="report"><h3>What the Claude Code session receives</h3><pre id="reportText"></pre><p style="text-align:right"><button onclick="report.close()">Close</button></p></dialog>
+
+<script>
+// Fake data: two decision sets from two sessions.
+const sets = [
+  { title: 'Add login to shop-app', why: 'I need these before I start on the auth code.', questions: [
+    { title: 'Sign-in method', context: 'Users are mostly returning customers; there is no admin area yet.', pick: 0, options: [
+      { name: 'Email + password', desc: 'Simplest, works offline from third parties. You own password reset.' },
+      { name: 'Google / GitHub only', desc: 'No passwords to store, but locks out users without those accounts.' },
+      { name: 'Magic link by email', desc: 'No passwords at all; depends on email delivery being fast.' } ] },
+    { title: 'Where sessions are stored', context: 'The app runs as 2 instances behind a load balancer.', pick: 0, options: [
+      { name: 'Signed cookie', desc: 'No server state; can\'t revoke a single session.' },
+      { name: 'Postgres table', desc: 'Revocable, one more query per request.' } ],
+      canned: { reply: 'I checked docker-compose.yml: you already run Redis for the cart (service "cache"). Reusing it gives revocable sessions with no extra query against Postgres, and no new infrastructure.', option: { name: 'Redis (reuse the cart\'s cache)', desc: 'Revocable sessions, no new infrastructure: the "cache" service is already in docker-compose.yml.' } } },
+    { title: 'Password reset', context: 'Only matters if you pick email + password.', pick: 0, options: [
+      { name: 'Email link, 1h expiry', desc: 'Standard; needs an email provider (you have SendGrid).' },
+      { name: 'Admin resets manually', desc: 'No email work now; doesn\'t scale.' } ] },
+  ] },
+  { title: 'Postgres migration', why: 'Choosing how to move from 14 to 17.', questions: [
+    { title: 'Upgrade method', context: 'Database is 40 GB; a 10-minute window is acceptable.', pick: 1, options: [
+      { name: 'pg_dump / restore', desc: 'Simple, but ~40 min of downtime at this size.' },
+      { name: 'pg_upgrade --link', desc: 'Minutes of downtime; rollback means restoring a backup.' },
+      { name: 'Logical replication', desc: 'Near-zero downtime; most setup work.' } ] },
+  ] },
+];
+for (const s of sets) for (const q of s.questions) { q.choice = null; q.other = ''; q.note = ''; q.messages = []; q.added = 0; }
+
+let cur = 0, chat = null; // chat = question index with the side-chat open
+const $ = id => document.getElementById(id);
+const esc = t => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const decided = q => q.choice !== null && (q.choice !== 'other' || q.other.trim());
+const doneCount = s => s.questions.filter(decided).length;
+
+function renderTabs() {
+  $('tabs').innerHTML = sets.map((s, i) => {
+    const d = doneCount(s), n = s.questions.length;
+    return `<button class="tab ${i === cur ? 'on' : ''} ${d === n ? 'done' : ''}" data-i="${i}"><span class="dot"></span>${esc(s.title)} <span class="tab-meta">${d}/${n}</span></button>`;
+  }).join('');
+  $('tabs').querySelectorAll('.tab').forEach(b => b.onclick = () => { cur = +b.dataset.i; closeSide(); render(); });
+}
+
+function render() {
+  const s = sets[cur];
+  renderTabs();
+  $('main').innerHTML = `<div class="proto">Prototype: fake data, canned Claude replies. Nothing is sent anywhere.</div>
+    <h1>${esc(s.title)}</h1><p class="why">${esc(s.why)}</p>
+    <div class="progress">${doneCount(s)} of ${s.questions.length} decided</div>` +
+    s.questions.map((q, qi) => `
+    <section class="q ${decided(q) ? 'decided' : ''} ${chat === qi ? 'chatting' : ''}">
+      <div class="qhead"><span class="num">${qi + 1}</span><span class="qtitle">${esc(q.title)}</span><span class="state">${decided(q) ? '✓ decided' : 'open'}</span></div>
+      <p class="context">${esc(q.context)}</p>
+      <div class="opts">
+        ${q.options.map((o, oi) => `
+          <label class="opt ${q.choice === oi ? 'sel' : ''}"><input type="radio" name="q${qi}" ${q.choice === oi ? 'checked' : ''} data-q="${qi}" data-o="${oi}">
+            <span class="otext"><span class="oname">${esc(o.name)}</span>${oi === q.pick ? '<span class="tag pick">Claude\'s pick</span>' : ''}${o.fromChat ? '<span class="tag chat">from side-chat</span>' : ''}
+            <div class="odesc">${esc(o.desc)}</div></span></label>`).join('')}
+        <label class="opt other ${q.choice === 'other' ? 'sel' : ''}"><input type="radio" name="q${qi}" ${q.choice === 'other' ? 'checked' : ''} data-q="${qi}" data-o="other">
+          <span class="otext"><span class="oname">Other</span><input type="text" data-other="${qi}" placeholder="Write your own option…" value="${esc(q.other)}"></span></label>
+      </div>
+      <div class="qfoot">
+        <input class="note" data-note="${qi}" placeholder="Optional note for Claude (why, conditions…)" value="${esc(q.note)}">
+        <button class="discuss ${chat === qi ? 'on' : ''}" data-chat="${qi}">💬 Discuss${q.messages.length ? ` <span class="count">${q.messages.length}</span>` : ''}</button>
+      </div>
+    </section>`).join('');
+  const d = doneCount(s), n = s.questions.length;
+  $('status').textContent = d === n ? 'All decided. Finish sends your choices to the Claude Code session that asked.' : `${n - d} open — you can still Finish; open questions are reported as undecided.`;
+  wire();
+}
+
+function wire() {
+  const s = sets[cur];
+  document.querySelectorAll('input[type=radio]').forEach(r => r.onchange = () => {
+    const q = s.questions[r.dataset.q]; q.choice = r.dataset.o === 'other' ? 'other' : +r.dataset.o; render();
+    if (q.choice === 'other') document.querySelector(`[data-other="${r.dataset.q}"]`).focus();
+  });
+  document.querySelectorAll('[data-other]').forEach(i => {
+    i.onfocus = () => { const q = s.questions[i.dataset.other]; if (q.choice !== 'other') { q.choice = 'other'; render(); document.querySelector(`[data-other="${i.dataset.other}"]`).focus(); } };
+    i.oninput = () => { s.questions[i.dataset.other].other = i.value; renderTabs(); };
+    i.onchange = render;
+  });
+  document.querySelectorAll('[data-note]').forEach(i => i.oninput = () => { s.questions[i.dataset.note].note = i.value; });
+  document.querySelectorAll('[data-chat]').forEach(b => b.onclick = () => chat === +b.dataset.chat ? closeSide() : openSide(+b.dataset.chat));
+}
+
+function openSide(qi) { chat = qi; document.body.classList.add('side-open'); $('side').hidden = false; $('sideTitle').textContent = `${qi + 1}. ${sets[cur].questions[qi].title}`; renderThread(); render(); $('input').focus(); }
+function closeSide() { chat = null; document.body.classList.remove('side-open'); $('side').hidden = true; render(); }
+$('sideClose').onclick = closeSide;
+
+function renderThread() {
+  const q = sets[cur].questions[chat];
+  $('thread').innerHTML = q.messages.length ? q.messages.map(m => `<div class="msg ${m.role}">${esc(m.text)}${m.role === 'assistant' ? '<div class="cost">$0.03</div>' : ''}</div>`).join('') + (q.busy ? '<div class="working">Claude is thinking… 3s · Reading docker-compose.yml</div>' : '')
+    : '<p class="empty">Ask anything about this choice: trade-offs, what your project already uses, a combination of options. When you agree on something, press <b>Add as option</b>.</p>';
+  $('toOption').disabled = !q.messages.some(m => m.role === 'assistant');
+  $('thread').scrollTop = 1e9;
+}
+
+$('input').onkeydown = e => {
+  if (e.key !== 'Enter' || e.shiftKey) return;
+  e.preventDefault();
+  const text = $('input').value.trim(); if (!text || chat === null) return;
+  const qi = chat, q = sets[cur].questions[qi];
+  q.messages.push({ role: 'user', text }); $('input').value = ''; q.busy = true; renderThread(); render();
+  setTimeout(() => {
+    q.busy = false;
+    q.messages.push({ role: 'assistant', text: q.canned?.reply ?? `Good point. Weighing "${text}" against the listed options: it changes the trade-off mainly around ${q.title.toLowerCase()}. If that's what you want, I'd capture it as its own option.` });
+    if (chat === qi) renderThread(); render();
+  }, 1200);
+};
+
+$('toOption').onclick = () => {
+  const q = sets[cur].questions[chat];
+  const lastUser = [...q.messages].reverse().find(m => m.role === 'user')?.text ?? '';
+  const o = q.canned && !q.added ? q.canned.option : { name: lastUser.slice(0, 60) || 'Option from side-chat', desc: 'Summarized by Claude from your side-chat.' };
+  q.options.push({ ...o, fromChat: true }); q.added++; q.choice = q.options.length - 1;
+  render();
+};
+
+$('finish').onclick = () => {
+  const s = sets[cur];
+  const lines = s.questions.map((q, i) => {
+    const ans = q.choice === null ? 'UNDECIDED' : q.choice === 'other' ? (q.other.trim() ? `Other: ${q.other.trim()}` : 'UNDECIDED') : q.options[q.choice].name + (q.options[q.choice].fromChat ? ' (added from side-chat)' : '');
+    return `${i + 1}. ${q.title}\n   Chosen: ${ans}` + (q.note ? `\n   Note: ${q.note}` : '') + (q.messages.length ? `\n   Side-chat: ${q.messages.length} messages` : '');
+  });
+  $('reportText').textContent = `STEPCHOICE FINISHED: ${s.title}\nThe user answered these questions. Carry on with the work that was waiting on them.\n\n${lines.join('\n\n')}`;
+  report.showModal();
+};
+
+render();
+</script>
+</body>
+</html>
