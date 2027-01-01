@@ -136,6 +136,7 @@ const tabs = new Map(); // flow id -> that tab's state (open flows, plus finishe
 let summaries = []; // the hub's open flows, for the tab strip
 let state = null; // the active tab's state
 let hubError = '';
+const PAGE_VERSION = '__PAGE_VERSION__'; // filled in by the hub that serves this page
 let toBottom = false; // set when the user sends, so their own message is in view
 const newTab = id => ({ id, flow: null, expanded: null, panel: null, drafts: {}, lessonDrafts: {}, working: new Set(), started: {}, exporting: false, finished: false, error: '' });
 const usd = n => (n >= 0.995 ? `$${n.toFixed(2)}` : `${(n * 100).toFixed(n < 0.1 ? 1 : 0)}¢`);
@@ -235,11 +236,14 @@ function render() {
   }
   const f = st.flow;
   if (!f) { setHtml(app, `${hubBanner}<p class="banner">${esc(st.error || 'Loading…')}</p>`); renderSide(); return; }
-  const focused = document.activeElement?.dataset?.focusKey;
+  // Typed text isn't part of the HTML, so typing never rebuilds a text box; when a real change does, it gets
+  // its text back from the drafts and the cursor goes back where it was.
+  const active = document.activeElement, focused = active?.dataset?.focusKey;
+  const caret = focused && [active.selectionStart, active.selectionEnd, active.scrollTop];
   const counts = f.steps.reduce((c, s) => (c[s.status] = (c[s.status] || 0) + 1, c), {});
   const cost = totalCost(f);
   const lastRevision = f.revisions?.at(-1);
-  setHtml(app, `
+  const appChanged = setHtml(app, `
     ${hubBanner}
     ${st.finished ? `<p class="banner">Finished. Runbook saved to <code>${esc(st.finished)}</code>. The Claude Code session that started this flow now gets your answers and carries on. Your other stepflows keep running; you can close this tab.</p>` : ''}
     ${st.error ? `<p class="banner" style="color:var(--error)">${esc(st.error)}</p>` : ''}
@@ -248,12 +252,16 @@ function render() {
     <p class="goal">${esc(f.goal || '')}</p>
     <p class="progress">${counts.done || 0} done · ${counts.blocked || 0} blocked · ${counts.skipped || 0} skipped · ${counts.pending || 0} to go${cost ? ` · Claude ${usd(cost)}` : ''}</p>
     ${f.steps.map((s, i) => stepHtml(s, i)).join('')}`);
+  if (appChanged) app.querySelectorAll('[data-lesson]').forEach(t => { const d = st.lessonDrafts[t.dataset.lesson]; if (d !== undefined) t.value = d; });
   renderSide();
   $('status').textContent = st.exporting ? 'Claude is writing up what was learned…'
     : st.working.size ? 'Claude is working…'
     : f.replanning ? 'Claude is checking whether the remaining steps need to change…' : '';
   $('export').disabled = $('finish').disabled = st.exporting || !!st.finished;
-  if (focused && document.activeElement?.dataset?.focusKey !== focused) { const el = document.querySelector(`[data-focus-key="${focused}"]`); if (el) { el.focus(); el.setSelectionRange?.(el.value.length, el.value.length); } }
+  if (focused && document.activeElement?.dataset?.focusKey !== focused) {
+    const el = document.querySelector(`[data-focus-key="${focused}"]`);
+    if (el) { el.focus(); el.setSelectionRange?.(caret[0], caret[1]); el.scrollTop = caret[2]; }
+  }
 }
 
 function renderSide() {
@@ -280,10 +288,11 @@ function renderSide() {
       ${working ? '<p class="working" id="working"></p>' : ''}
     </div>
     <div class="compose">
-      <textarea rows="3" data-focus-key="in-${esc(s.id)}" data-input="${esc(s.id)}" placeholder="Describe what happened, paste the error…" ${working || state.finished ? 'disabled' : ''}>${esc(state.drafts[s.id] || '')}</textarea>
+      <textarea rows="3" data-focus-key="in-${esc(s.id)}" data-input="${esc(s.id)}" placeholder="Describe what happened, paste the error…" ${working || state.finished ? 'disabled' : ''}></textarea>
       <p class="hint">Enter to send · Shift+Enter for a new line · Esc to close</p>
     </div>`);
   // The ticking clock is filled in outside the HTML compared above, so it doesn't count as a change.
+  if (changed) side.querySelector('textarea').value = state.drafts[s.id] || '';
   if (working) $('working').innerHTML = workingText(s.id);
   if (changed) { const t = side.querySelector('.thread'); t.scrollTop = follow ? t.scrollHeight : top; }
 }
@@ -343,7 +352,7 @@ function stepHtml(s, i) {
       <div class="panel">
         <h3>Lesson for next time</h3>
         <div class="row">
-          <textarea rows="2" data-focus-key="lesson-${esc(s.id)}" data-lesson="${esc(s.id)}" placeholder="What was wrong with this step and what fixed it" ${off}>${esc(state.lessonDrafts[s.id] ?? s.lesson)}</textarea>
+          <textarea rows="2" data-focus-key="lesson-${esc(s.id)}" data-lesson="${esc(s.id)}" placeholder="What was wrong with this step and what fixed it" ${off}>${esc(s.lesson)}</textarea>
           ${s.sessionId ? `<button data-act="summarize" data-id="${esc(s.id)}" ${working || state.finished ? 'disabled' : ''}>Summarize fix</button>` : ''}
         </div>
       </div>
@@ -467,10 +476,12 @@ let focus = decodeURIComponent(location.hash.slice(1)) || null;
 const STOPPED = 'The stepflow server was stopped. Progress is saved; the next /stepflow starts it again and this page reconnects by itself.';
 async function poll() {
   let list;
-  try { list = (await hubApi('GET', '/api/flows')).flows; hubError = ''; } catch {
+  let hub;
+  try { hub = await hubApi('GET', '/api/flows'); list = hub.flows; hubError = ''; } catch {
     if (!hubError) { hubError = 'Can’t reach the stepflow server. It starts again with the next /stepflow; this page reconnects by itself.'; render(); }
     return;
   }
+  if (hub.page !== PAGE_VERSION) return location.reload(); // the hub was restarted from a newer release
   summaries = list;
   for (const s of list) if (!tabs.has(s.id)) tabs.set(s.id, newTab(s.id));
   // A flow that left the hub without Finish on this page (finished elsewhere, or the server restarted) has no tab any more.

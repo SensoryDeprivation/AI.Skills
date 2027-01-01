@@ -82,6 +82,13 @@ test('flow is returned without a token; page is served', async () => {
   assert.match(page.body, /<html/i);
 });
 
+test('the page and the flow list carry the same page version, so a page from an older release reloads', async () => {
+  const page = await call('GET', '/?t=' + hub.token, null, { auth: false });
+  const { page: version } = (await call('GET', '/api/flows')).body;
+  assert.match(version, /^[0-9a-f]{12}$/);
+  assert.ok(page.body.includes(`const PAGE_VERSION = '${version}'`));
+});
+
 test('status and lesson updates persist', async () => {
   assert.equal((await f('POST', '/steps/s1/status', { status: 'done' })).status, 200);
   assert.equal((await f('POST', '/steps/s1/status', { status: 'bogus' })).status, 400);

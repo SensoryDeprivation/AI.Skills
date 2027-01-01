@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { readFileSync, writeFileSync, mkdirSync, openSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { randomUUID, randomBytes } from 'node:crypto';
+import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
@@ -291,11 +291,15 @@ export async function startHub({ port: wantedPort, onIdle, onStop, idleMs = IDLE
     return entry;
   };
 
+  // A page open since an older release polls a newer hub; seeing a different version, it reloads itself.
+  const page = readFileSync(PAGE, 'utf8');
+  const pageVersion = createHash('sha256').update(page).digest('hex').slice(0, 12);
+
   async function route(req, res) {
     const url = new URL(req.url, 'http://127.0.0.1');
     if (req.method === 'GET' && url.pathname === '/') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-      return res.end(readFileSync(PAGE));
+      return res.end(page.replace('__PAGE_VERSION__', pageVersion));
     }
     if (!url.pathname.startsWith('/api/')) throw new HttpError(404, 'Not found');
     // EventSource can't send headers, so the event stream alone takes the secret in the query.
@@ -316,7 +320,7 @@ export async function startHub({ port: wantedPort, onIdle, onStop, idleMs = IDLE
       return { stopping: true };
     }
     if (url.pathname === '/api/flows') {
-      if (req.method === 'GET') return { flows: [...flows.values()].map(f => f.summary()) };
+      if (req.method === 'GET') return { flows: [...flows.values()].map(f => f.summary()), page: pageVersion };
       if (req.method !== 'POST') throw new HttpError(404, 'Not found');
       if (typeof body.path !== 'string' || !body.path) throw new HttpError(400, 'Missing path');
       try { return addFlow(body.path); } catch (err) { throw new HttpError(400, `Cannot open ${body.path}: ${err.message}`); }
